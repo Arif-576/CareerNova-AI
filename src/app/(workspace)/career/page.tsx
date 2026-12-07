@@ -1,0 +1,1 @@
+import { CoachTool } from "@/components/feature-tools";export default function CareerPage(){return <div className="page-wrap"><header className="topbar"><div className="crumb">CAREERNOVA <span>›</span> CAREER EXPLORER</div></header><CoachTool mode="analysis"/><div className="tool-secondary"><CoachTool mode="matches"/></div></div>}

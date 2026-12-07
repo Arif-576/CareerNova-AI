@@ -1,0 +1,1 @@
+import { CoachTool } from "@/components/feature-tools";export default function RoadmapPage(){return <div className="page-wrap"><header className="topbar"><div className="crumb">CAREERNOVA <span>›</span> MY ROADMAP</div></header><CoachTool mode="roadmap"/></div>}

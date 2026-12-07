@@ -1,0 +1,1 @@
+import { CoachTool } from "@/components/feature-tools";export default function InterviewPage(){return <div className="page-wrap"><header className="topbar"><div className="crumb">CAREERNOVA <span>›</span> INTERVIEW SIMULATOR</div></header><CoachTool mode="interview"/></div>}

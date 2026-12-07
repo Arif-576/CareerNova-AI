@@ -1,0 +1,1 @@
+import { GoalsTool } from "@/components/feature-tools";export default function GoalsPage(){return <div className="page-wrap"><header className="topbar"><div className="crumb">CAREERNOVA <span>›</span> GOALS & PROGRESS</div></header><GoalsTool/></div>}

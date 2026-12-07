@@ -1,0 +1,1 @@
+import { ResumeTool } from "@/components/feature-tools";export default function ResumePage(){return <div className="page-wrap"><header className="topbar"><div className="crumb">CAREERNOVA <span>›</span> RESUME STUDIO</div></header><ResumeTool/></div>}
