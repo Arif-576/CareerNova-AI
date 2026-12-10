@@ -8,26 +8,32 @@ import { Sidebar } from "@/components/sidebar";
 import { ProductAnalytics } from "@/components/product-analytics";
 import { CommandPalette } from "@/components/command-palette";
 import { NotificationsMenu } from "@/components/notifications-menu";
+import { LanguageSwitcher } from "@/components/language-switcher";
+import { ThemeToggle } from "@/components/theme-provider";
+import { VoiceAssistant } from "@/components/voice-assistant";
+import { useLanguage } from "@/components/language-provider";
+import type { TranslationKey } from "@/lib/i18n";
 
-const ROUTE_TITLES: Record<string, string> = {
-  "/dashboard": "Overview",
-  "/applications": "Job search",
-  "/insights": "Search analytics",
-  "/interview-intelligence": "Interview intelligence",
-  "/network": "Network CRM",
-  "/outcomes": "Offers & outcomes",
-  "/career-os": "Career memory",
-  "/career": "Career explorer",
-  "/roadmap": "My roadmap",
-  "/resume": "Resume studio",
-  "/interview": "Interview simulator",
-  "/goals": "Goals & progress",
-  "/learning": "Learning library",
-  "/profile": "Profile & settings",
+const ROUTE_TITLE_KEYS: Record<string, TranslationKey> = {
+  "/dashboard": "nav.overview",
+  "/applications": "nav.jobs",
+  "/insights": "nav.analytics",
+  "/interview-intelligence": "nav.interviewIntel",
+  "/network": "nav.network",
+  "/outcomes": "nav.outcomes",
+  "/career-os": "nav.memory",
+  "/career": "nav.explorer",
+  "/roadmap": "nav.roadmap",
+  "/resume": "nav.resume",
+  "/interview": "nav.interview",
+  "/goals": "nav.goals",
+  "/learning": "nav.learning",
+  "/profile": "nav.settings",
 };
 
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { t } = useLanguage();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
 
@@ -55,7 +61,8 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const routeLabel = ROUTE_TITLES[pathname] || "Workspace";
+  const routeKey = ROUTE_TITLE_KEYS[pathname];
+  const routeLabel = routeKey ? t(routeKey) : "Workspace";
 
   return (
     <div className="workspace">
@@ -74,6 +81,15 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             >
               {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
+            <Link
+              href={pathname === "/dashboard" ? "/" : "/dashboard"}
+              className="home-back-btn"
+              aria-label="Back to Home"
+              title={pathname === "/dashboard" ? "Landing home" : "Back to Dashboard Home"}
+            >
+              <span aria-hidden="true">🏠</span>
+              <span>Back to Home</span>
+            </Link>
             <div className="workspace-topbar-crumb">
               CAREERNOVA <span>›</span> <span>{routeLabel}</span>
             </div>
@@ -87,11 +103,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               aria-label="Open AI command palette (Command+K)"
             >
               <Search size={15} />
-              <span>Search, jump, or ask Nova…</span>
+              <span>{t("nav.searchNova")}</span>
               <kbd>⌘K</kbd>
             </button>
+            <VoiceAssistant />
+            <ThemeToggle compact />
+            <LanguageSwitcher compact />
             <NotificationsMenu />
-            <Link href="/profile" className="top-avatar" aria-label="Profile settings">
+            <Link href="/profile" className="top-avatar" aria-label={t("nav.profilePrefs")}>
               <UserRound size={15} />
             </Link>
           </div>

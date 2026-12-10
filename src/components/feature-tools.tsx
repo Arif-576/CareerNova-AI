@@ -1,21 +1,36 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
+  BookmarkPlus,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
+  Copy,
+  FolderGit2,
   LoaderCircle,
+  Lock,
   Map,
+  Mic,
   Mic2,
+  MicOff,
   Pause,
   Play,
   RotateCcw,
   Sparkles,
   Target,
+  Trophy,
   UploadCloud,
+  Volume2,
+  Zap,
 } from "lucide-react";
+import { CourseThumbnailVideo } from "@/components/course-thumbnail";
+import { useLanguage } from "@/components/language-provider";
 
 type Mode = "analysis" | "matches" | "roadmap" | "interview" | "coach";
 
@@ -52,6 +67,12 @@ type SimulatorRound = {
 };
 
 type MemoryCue = { id: string; title: string; detail: string; evidence: string };
+type SavedRole = {
+  id: string;
+  company: string;
+  role_title: string;
+  fit_report?: { interviewThemes?: string[]; requirements?: { requirement?: string; gap?: string }[] };
+};
 
 function formatTimer(seconds: number) {
   const m = Math.floor(seconds / 60);
@@ -60,15 +81,21 @@ function formatTimer(seconds: number) {
 }
 
 export function CoachTool({ mode }: { mode: Mode }) {
+  const { lang, speechLocale, t } = useLanguage();
   const [input, setInput] = useState("");
+  const [profilePrefill, setProfilePrefill] = useState("");
   const [role, setRole] = useState("coach");
   const [questionType, setQuestionType] = useState<keyof typeof interviewQuestions>("behavioral");
   const [simRole, setSimRole] = useState("");
+  const [savedRoles, setSavedRoles] = useState<SavedRole[]>([]);
+  const [selectedRoleId, setSelectedRoleId] = useState("");
   const [difficulty, setDifficulty] = useState<"Foundational" | "Intermediate" | "Senior">("Intermediate");
   const [activeQuestion, setActiveQuestion] = useState(interviewQuestions.behavioral[0]);
   const [customQuestion, setCustomQuestion] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceSupported, setVoiceSupported] = useState(false);
   const [rounds, setRounds] = useState<SimulatorRound[]>([]);
   const [memoryCues, setMemoryCues] = useState<MemoryCue[]>([]);
   const [horizon, setHorizon] = useState("90 days");
@@ -76,18 +103,57 @@ export function CoachTool({ mode }: { mode: Mode }) {
   const [result, setResult] = useState<Record<string, any> | null>(null);
   const [error, setError] = useState("");
   const answerRef = useRef<HTMLTextAreaElement>(null);
+  const recognitionRef = useRef<any>(null);
 
   useEffect(() => {
-    if (mode !== "interview") return;
+    if (typeof window !== "undefined") {
+      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      setVoiceSupported(Boolean(SR));
+    }
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {}
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
-    fetch("/api/career-os")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!cancelled && Array.isArray(d?.memories)) {
-          setMemoryCues(d.memories.slice(0, 6));
+    if (mode === "interview") {
+      Promise.all([
+        fetch("/api/career-os").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch("/api/applications").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]).then(([osData, appsData]) => {
+        if (cancelled) return;
+        if (Array.isArray(osData?.memories)) setMemoryCues(osData.memories.slice(0, 6));
+        if (Array.isArray(appsData?.applications)) setSavedRoles(appsData.applications.slice(0, 12));
+      });
+    } else if (mode === "analysis" || mode === "matches" || mode === "roadmap") {
+      const gapParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("gap") : "";
+      Promise.all([
+        fetch("/api/profile").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch("/api/insights").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]).then(([profileData, insightsData]) => {
+        if (cancelled) return;
+        const p = profileData?.profile;
+        const gaps: string[] = Array.isArray(insightsData?.skillGaps)
+          ? insightsData.skillGaps.slice(0, 3).map((g: any) => g.requirement)
+          : [];
+        const parts: string[] = [];
+        if (p?.current_role) parts.push(`Current role: ${p.current_role}`);
+        if (p?.experience) parts.push(`Experience: ${p.experience}`);
+        if (Array.isArray(p?.skills) && p.skills.length) parts.push(`Skills: ${p.skills.join(", ")}`);
+        if (p?.dream_career) parts.push(`Target direction: ${p.dream_career}`);
+        if (gapParam) parts.push(`Priority gap to close: ${gapParam}`);
+        else if (gaps.length) parts.push(`Repeated role gaps to address: ${gaps.join(", ")}`);
+
+        const prefill = parts.join(". ");
+        if (prefill) {
+          setProfilePrefill(prefill);
+          setInput((current) => (current.trim() ? current : prefill));
         }
-      })
-      .catch(() => {});
+      });
+    }
     return () => {
       cancelled = true;
     };
@@ -111,6 +177,72 @@ export function CoachTool({ mode }: { mode: Mode }) {
     setQuestionType(nextCat);
     setCustomQuestion(false);
     setActiveQuestion(interviewQuestions[nextCat][0]);
+  }
+
+  function handleRoleSelect(roleId: string) {
+    setSelectedRoleId(roleId);
+    const found = savedRoles.find((r) => r.id === roleId);
+    if (!found) {
+      setSimRole("");
+      return;
+    }
+    setSimRole(`${found.role_title} at ${found.company}`);
+    const theme = found.fit_report?.interviewThemes?.[0];
+    const gap = found.fit_report?.requirements?.find((req) => req?.gap)?.requirement;
+    if (theme) {
+      setCustomQuestion(true);
+      setActiveQuestion(`For our ${found.role_title} team at ${found.company}: Tell me about a project demonstrating ${theme}.`);
+    } else if (gap) {
+      setCustomQuestion(true);
+      setActiveQuestion(`How have you approached or ramped up on ${gap} in your work, and how would you apply it at ${found.company}?`);
+    }
+  }
+
+  function toggleVoiceDictation() {
+    if (!voiceSupported) return;
+    if (listening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {}
+      setListening(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) return;
+    const recognition = new SR();
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.lang = speechLocale;
+    recognition.onresult = (event: any) => {
+      let transcript = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (event.results[i].isFinal) {
+          transcript += event.results[i][0].transcript + " ";
+        }
+      }
+      if (transcript.trim()) {
+        setInput((prev) => `${prev ? `${prev.trim()} ` : ""}${transcript.trim()}`);
+      }
+    };
+    recognition.onerror = () => setListening(false);
+    recognition.onend = () => setListening(false);
+    recognitionRef.current = recognition;
+    recognition.start();
+    setListening(true);
+    if (mode === "interview" && !timerRunning && elapsedSec === 0) setTimerRunning(true);
+  }
+
+  function speakText(text: string) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window) || !text.trim()) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = speechLocale;
+    utter.rate = 0.98;
+    window.speechSynthesis.speak(utter);
+  }
+
+  function speakPrompt() {
+    speakText(activeQuestion);
   }
 
   function cyclePrompt() {
@@ -137,6 +269,12 @@ export function CoachTool({ mode }: { mode: Mode }) {
       setError("Share a little more detail so Nova can give useful, specific guidance.");
       return;
     }
+    if (listening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {}
+      setListening(false);
+    }
     setBusy(true);
     setError("");
     if (mode !== "interview") setResult(null);
@@ -159,6 +297,7 @@ export function CoachTool({ mode }: { mode: Mode }) {
           horizon,
           tone: role,
           questionType: apiQuestionType,
+          lang,
         }),
       });
       const d = await r.json().catch(() => ({}));
@@ -197,15 +336,15 @@ export function CoachTool({ mode }: { mode: Mode }) {
         <h1>{title}</h1>
         <p>
           {mode === "interview"
-            ? "Run timed interview rounds, pull real proof from your Career Memory, and answer live follow-ups."
-            : "Thoughtful guidance informed by your goals and context. The more you share, the more useful it gets."}
+            ? "Run timed voice or written practice rounds, tailor drills to a saved job, and answer live follow-ups."
+            : "Pre-filled from your profile and search gaps—refine if needed or generate insights in one click."}
         </p>
       </section>
 
       <div className="tool-card">
         <div className="tool-card-top">
           <span>
-            <Sparkles size={14} /> {mode === "interview" ? "SIMULATOR SESSION" : "LET’S GET SPECIFIC"}
+            <Sparkles size={14} /> {mode === "interview" ? "SIMULATOR SESSION" : "GROUNDED IN YOUR CONTEXT"}
           </span>
           <span className="privacy-label">Private to your account</span>
         </div>
@@ -235,6 +374,20 @@ export function CoachTool({ mode }: { mode: Mode }) {
 
         {mode === "interview" && (
           <>
+            {savedRoles.length > 0 && (
+              <label className="field">
+                Tailor drill to a saved role in your pipeline
+                <select value={selectedRoleId} onChange={(e) => handleRoleSelect(e.target.value)}>
+                  <option value="">General interview practice</option>
+                  {savedRoles.map((sr) => (
+                    <option key={sr.id} value={sr.id}>
+                      {sr.role_title} · {sr.company}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <div className="sim-toolbar">
               <label className="field">
                 Target role focus
@@ -275,11 +428,12 @@ export function CoachTool({ mode }: { mode: Mode }) {
                     style={{
                       width: "100%",
                       marginTop: 6,
-                      border: "1px solid #cbd5e1",
+                      border: "1px solid var(--input-border)",
                       borderRadius: 7,
                       padding: "8px 10px",
                       font: "600 14px Manrope, sans-serif",
-                      color: "#0f172a",
+                      color: "var(--ink)",
+                      background: "var(--input-bg)",
                     }}
                     value={activeQuestion}
                     onChange={(e) => setActiveQuestion(e.target.value)}
@@ -295,12 +449,15 @@ export function CoachTool({ mode }: { mode: Mode }) {
                   <button type="button" className="sim-timer-btn" onClick={() => setCustomQuestion((v) => !v)}>
                     {customQuestion ? "Use prompt bank" : "Write custom question"}
                   </button>
+                  <button type="button" className="sim-timer-btn" onClick={speakPrompt} aria-label="Read question aloud">
+                    <Volume2 size={13} /> Read aloud
+                  </button>
                 </div>
               </div>
 
               <div className="sim-timer" aria-label="Answer timer">
-                <Clock size={15} color={elapsedSec > 135 ? "#b45309" : "#475569"} />
-                <span className="sim-timer-readout" style={{ color: elapsedSec > 135 ? "#b45309" : "#0f172a" }}>
+                <Clock size={15} color={elapsedSec > 135 ? "var(--amber)" : "var(--muted)"} />
+                <span className="sim-timer-readout" style={{ color: elapsedSec > 135 ? "var(--amber)" : "var(--ink)" }}>
                   {formatTimer(elapsedSec)}
                 </span>
                 <button
@@ -328,7 +485,7 @@ export function CoachTool({ mode }: { mode: Mode }) {
 
             {memoryCues.length > 0 && (
               <div style={{ marginBottom: 14 }}>
-                <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 6 }}>
+                <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 6 }}>
                   Pull proof from your Career Memory:
                 </span>
                 <div className="memory-filter-tabs" style={{ marginBottom: 0 }}>
@@ -352,15 +509,35 @@ export function CoachTool({ mode }: { mode: Mode }) {
         )}
 
         <label className="field tool-input">
-          {mode === "interview" ? "Your response" : "Tell us a little about your situation"}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+            <span>{mode === "interview" ? "Your response (speak or type)" : "Your career context"}</span>
+            <div style={{ display: "flex", gap: 8 }}>
+              {voiceSupported && (
+                <button
+                  type="button"
+                  className="sim-timer-btn"
+                  style={listening ? { background: "rgba(220,38,38,.14)", borderColor: "rgba(248,113,113,.45)", color: "var(--rose)" } : undefined}
+                  onClick={toggleVoiceDictation}
+                >
+                  {listening ? <MicOff size={13} /> : <Mic size={13} />}
+                  {listening ? "Stop voice" : mode === "interview" ? "Speak answer" : t("voice.tapSpeak")}
+                </button>
+              )}
+              {mode !== "interview" && profilePrefill && input !== profilePrefill && (
+                <button type="button" className="sim-timer-btn" onClick={() => setInput(profilePrefill)}>
+                  Reset to saved profile
+                </button>
+              )}
+            </div>
+          </div>
           <small>
             {mode === "interview"
               ? "Aim for a 60–120 second STAR answer: Situation, Task, Action, and measurable Result."
-              : "A specific goal, something that feels stuck, or a role you’re considering."}
+              : "Auto-filled from your CareerNova profile and skill gaps—add any nuance or click straight through."}
           </small>
           <textarea
             ref={answerRef}
-            rows={6}
+            rows={mode === "interview" ? 6 : 4}
             maxLength={12000}
             placeholder={
               mode === "analysis"
@@ -370,7 +547,7 @@ export function CoachTool({ mode }: { mode: Mode }) {
                   : mode === "roadmap"
                     ? "What role or milestone are you working toward? Include your current experience and constraints…"
                     : mode === "interview"
-                      ? "I was leading… The challenge was… I decided to… The measurable result was…"
+                      ? "Speak with the mic above or type: I was leading… The challenge was… The measurable result was…"
                       : "What’s on your mind? What are you working toward, and what’s making it hard?"
             }
             value={input}
@@ -393,12 +570,12 @@ export function CoachTool({ mode }: { mode: Mode }) {
         <button className="button button-primary tool-submit" onClick={submit} disabled={busy}>
           {busy ? (
             <>
-              <LoaderCircle className="spin" size={15} /> Evaluating…
+              <LoaderCircle className="spin" size={15} /> {mode === "interview" ? "Evaluating…" : "Thinking…"}
             </>
           ) : (
             <>
               <Sparkles size={15} />
-              {mode === "interview" ? "Submit round for scoring" : "Get my guidance"}
+              {mode === "interview" ? "Submit round for scoring" : mode === "roadmap" ? "Generate interactive roadmap" : "Get my guidance"}
               <ArrowRight size={14} />
             </>
           )}
@@ -419,7 +596,7 @@ export function CoachTool({ mode }: { mode: Mode }) {
                     Confidence {r.confidence ?? "—"} · Clarity {r.clarity ?? "—"} · Relevance {r.relevance ?? "—"}
                   </span>
                 </div>
-                <p style={{ fontSize: 13, color: "#475569", margin: "0 0 12px" }}>
+                <p style={{ fontSize: 13, color: "var(--muted)", margin: "0 0 12px" }}>
                   <strong>Prompt:</strong> {round.question}
                 </p>
                 <div className="interview-scores">
@@ -431,33 +608,40 @@ export function CoachTool({ mode }: { mode: Mode }) {
                     <ScoreLine key={String(k)} label={String(k)} value={Number(v)} />
                   ))}
                 </div>
-                <p style={{ fontSize: 14, color: "#1e293b", lineHeight: 1.65 }}>{r.feedback}</p>
-                <ResultList title="What worked" items={r.whatWorked} />
-                <ResultList title="Try next time" items={r.improve} />
-                {r.strongerExample && (
-                  <div className="example-answer">
-                    <b>A stronger shape</b>
-                    <p>{r.strongerExample}</p>
-                  </div>
-                )}
+                <p style={{ fontSize: 14, color: "var(--body)", lineHeight: 1.55 }}>{r.feedback}</p>
                 {r.followUp && (
                   <div className="follow-up">
                     <b>Interviewer follow-up</b>
                     <p>{r.followUp}</p>
                     <div className="sim-followup-bar">
-                      <span style={{ fontSize: 12, color: "#475569" }}>Ready to handle this probing question live?</span>
                       <button type="button" className="button button-secondary" onClick={() => startFollowUp(r.followUp)}>
-                        Answer follow-up in next round <ArrowRight size={13} />
+                        Answer follow-up <ArrowRight size={13} />
                       </button>
                     </div>
                   </div>
                 )}
+                <details className="mentor-steps-summary" style={{ marginTop: 12 }}>
+                  <summary>
+                    <ChevronDown size={14} /> Show more feedback &amp; stronger STAR example
+                  </summary>
+                  <div style={{ marginTop: 10 }}>
+                    <ResultList title="What worked" items={r.whatWorked} />
+                    <ResultList title="Try next time" items={r.improve} />
+                    {r.strongerExample && (
+                      <div className="example-answer">
+                        <b>A stronger shape</b>
+                        <p>{r.strongerExample}</p>
+                      </div>
+                    )}
+                    <MentorIntelligencePanel r={r} />
+                  </div>
+                </details>
               </article>
             );
           })}
         </section>
       ) : (
-        result && <Result mode={mode} result={result} />
+        result && <Result mode={mode} result={result} onSpeak={speakText} speakLabel={t("voice.speakReply")} />
       )}
     </div>
   );
@@ -468,32 +652,433 @@ function Icon({ mode }: { mode: Mode }) {
   return <P size={20} />;
 }
 
-function Result({ mode, result: r }: { mode: Mode; result: Record<string, any> }) {
-  if (mode === "analysis")
+function MentorIntelligencePanel({ r, hideTop = false }: { r: Record<string, any>; hideTop?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const steps = Array.isArray(r.analysisSteps) ? r.analysisSteps : [];
+  const recs = Array.isArray(r.recommendations) ? r.recommendations : [];
+  const primaryCourseRec = recs.find((rec: any) => rec?.videoUrl);
+  const hasTopSummary = Boolean(r.whySelected || r.expectedHiringImpact || r.nextAction);
+  if (!steps.length && !recs.length && !hasTopSummary) return null;
+
+  return (
+    <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
+      {!hideTop && hasTopSummary && (
+        <div className="mentor-rec-card">
+          <div className="ai-compact-lines">
+            <p>
+              <strong>🎯 Next Action:</strong> {r.nextAction || recs[0]?.nextAction || "Start your top recommended module."}
+            </p>
+            <p>
+              <strong>⏱ Time Needed:</strong> {r.timeRequired || recs[0]?.timeRequired || "30 min today"}
+            </p>
+            <p>
+              <strong>📈 Hiring Impact:</strong> {r.expectedHiringImpact || recs[0]?.hiringImpact || "Raises target role match readiness."}
+            </p>
+          </div>
+          <div className="ai-action-row">
+            <Link
+              className="button button-primary"
+              href={recs[0]?.href || "/learning"}
+              style={{ minHeight: 36, padding: "0 13px", fontSize: 12.5 }}
+            >
+              <Sparkles size={13} /> Start <ArrowRight size={13} />
+            </Link>
+            {(steps.length > 0 || recs.length > 0) && (
+              <button type="button" className="show-more-btn" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
+                {expanded ? (
+                  <>
+                    Show less <ChevronUp size={13} />
+                  </>
+                ) : (
+                  <>
+                    Show more <ChevronDown size={13} />
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {hideTop && (steps.length > 0 || recs.length > 0) && (
+        <div className="ai-action-row">
+          <button type="button" className="show-more-btn" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
+            {expanded ? (
+              <>
+                Show less <ChevronUp size={13} />
+              </>
+            ) : (
+              <>
+                Show more ({recs.length} Nova actions) <ChevronDown size={13} />
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {primaryCourseRec && (
+        <div className="panel" style={{ padding: 14, background: "var(--glass-soft)" }}>
+          <div className="mentor-course-split">
+            <CourseThumbnailVideo
+              title={primaryCourseRec.title}
+              videoTitle={primaryCourseRec.videoTitle}
+              videoUrl={primaryCourseRec.videoUrl}
+              duration={primaryCourseRec.timeRequired || "4 hrs"}
+              difficulty={primaryCourseRec.courseDifficulty || "Beginner"}
+              provider={primaryCourseRec.courseProvider}
+              thumbnailKey={primaryCourseRec.thumbnailKey}
+              compact
+            />
+            <div style={{ display: "grid", gap: 6 }}>
+              <span className="mentor-rec-cat">RECOMMENDED VIDEO COURSE</span>
+              <b style={{ fontSize: 14.5, color: "var(--ink)" }}>{primaryCourseRec.title}</b>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                {primaryCourseRec.courseProvider || "Curated"} · {primaryCourseRec.timeRequired} · {primaryCourseRec.courseDifficulty || "Practical"}
+              </span>
+              {primaryCourseRec.recommendedProject && (
+                <div className="visual-project-chip">
+                  <FolderGit2 size={13} color="var(--purple)" />
+                  <span>
+                    <strong>Project:</strong> {primaryCourseRec.recommendedProject}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {expanded && (
+        <div className="ai-expanded-box">
+          <div className="ai-expanded-meta">
+            {r.whySelected && <span>Why: {r.whySelected}</span>}
+            {r.confidenceLevel && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Confidence: {r.confidenceLevel}</span>
+              </>
+            )}
+          </div>
+          {steps.length > 0 && (
+            <ul className="mentor-steps-list">
+              {steps.map((s: string, idx: number) => (
+                <li key={idx}>{s}</li>
+              ))}
+            </ul>
+          )}
+          {recs.length > 0 && (
+            <div className="mentor-rec-grid" style={{ marginTop: 10 }}>
+              {recs.map((rec: any, idx: number) => (
+                <article className="mentor-rec-card" key={rec.id || idx}>
+                  <span className="mentor-rec-cat">{rec.category || "action"}</span>
+                  <h3>{rec.title}</h3>
+                  <div className="mentor-rec-meta">
+                    {rec.why && (
+                      <span>
+                        <strong>Why:</strong> {rec.why}
+                      </span>
+                    )}
+                    {rec.hiringImpact && (
+                      <span>
+                        <strong>Impact:</strong> {rec.hiringImpact}
+                      </span>
+                    )}
+                  </div>
+                  {rec.nextAction && (
+                    <Link className="quiet-link" href={rec.href || "/learning"} style={{ fontSize: 12 }}>
+                      {rec.nextAction} <ArrowRight size={12} />
+                    </Link>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const LANDMARK_THEMES = [
+  { emoji: "🏠", landmark: "Beginner Village", reward: "Compass Token" },
+  { emoji: "⚔️", landmark: "Skill Forest", reward: "Skill Crest" },
+  { emoji: "🔥", landmark: "Proof Mountain", reward: "Forge Shield" },
+  { emoji: "🚀", landmark: "Interview City", reward: "Voice Wings" },
+  { emoji: "👑", landmark: "Career Kingdom", reward: "Career Crown" },
+];
+
+function RoadmapInteractive({ r }: { r: Record<string, any> }) {
+  const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({});
+  const [syncedMilestones, setSyncedMilestones] = useState<Record<string, boolean>>({});
+  const [openTasks, setOpenTasks] = useState<Record<number, boolean>>({ 0: true });
+  const [syncingTitle, setSyncingTitle] = useState("");
+  const [celebrate, setCelebrate] = useState("");
+
+  const rawMilestones = Array.isArray(r.milestones) ? r.milestones : [];
+  const levels = rawMilestones.slice(0, 5);
+
+  async function syncMilestoneToGoals(milestoneTitle: string) {
+    setSyncingTitle(milestoneTitle);
+    try {
+      const res = await fetch("/api/goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: milestoneTitle.slice(0, 160), category: "Get a job" }),
+      });
+      if (res.ok) {
+        setSyncedMilestones((prev) => ({ ...prev, [milestoneTitle]: true }));
+        setCelebrate(`Quest locked into Goals: "${milestoneTitle}" (+50 XP)`);
+        setTimeout(() => setCelebrate(""), 3000);
+      }
+    } catch {
+      // Fail gracefully
+    } finally {
+      setSyncingTitle("");
+    }
+  }
+
+  return (
+    <section className="result-card">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+        <div>
+          <span className="mentor-rec-cat">
+            <Trophy size={12} style={{ verticalAlign: "middle", marginRight: 4 }} />
+            {r.horizon || "90 DAYS"} CAREER JOURNEY MAP
+          </span>
+          <h2 style={{ marginTop: 4 }}>{r.goal}</h2>
+        </div>
+      </div>
+
+      {celebrate && (
+        <div className="celebration-toast" role="status" style={{ marginTop: 10 }}>
+          <Sparkles size={15} /> {celebrate}
+        </div>
+      )}
+
+      <div className="journey-map-track" style={{ marginTop: 14 }}>
+        {levels.map((m: any, idx: number) => {
+          const tasks = Array.isArray(m.tasks) ? m.tasks : [];
+          const completedCount = tasks.filter((t: any) => checkedTasks[`${m.title}:${t.title}`]).length;
+          const allDone = tasks.length > 0 && completedCount === tasks.length;
+          const isActive = !allDone && idx === 0;
+          const stateClass = allDone ? "completed" : isActive ? "active" : "locked";
+          const synced = Boolean(syncedMilestones[m.title]);
+          const tasksVisible = Boolean(openTasks[idx]);
+          const theme = LANDMARK_THEMES[idx] || LANDMARK_THEMES[LANDMARK_THEMES.length - 1];
+
+          return (
+            <div className="journey-segment" key={`${m.title}-${idx}`}>
+              <div className={`journey-landmark ${stateClass}`}>
+                <div className="journey-landmark-top">
+                  <span className={`journey-emoji-orb ${stateClass}`} aria-hidden="true">
+                    <span>{theme.emoji}</span>
+                    <span className="journey-state-badge">
+                      {allDone ? <Check size={10} /> : isActive ? <Play size={9} fill="currentColor" /> : <Lock size={9} />}
+                    </span>
+                  </span>
+                  <div className="level-node-meta">
+                    <span>LVL {idx + 1}</span>
+                    <span>·</span>
+                    <span style={{ color: allDone ? "var(--emerald)" : "var(--blue)" }}>+{(idx + 1) * 100} XP</span>
+                  </div>
+                </div>
+
+                <div className="journey-landmark-name">{theme.landmark}</div>
+                <h3>{m.title}</h3>
+                <p>{m.period}</p>
+
+                <div className="journey-reward-row">
+                  <Trophy size={11} />
+                  <span>{theme.reward}</span>
+                </div>
+
+                <div className="level-node-foot">
+                  <button
+                    type="button"
+                    className="show-more-btn"
+                    style={{ minHeight: 28, padding: "0 9px", fontSize: 11.5 }}
+                    onClick={() => setOpenTasks((prev) => ({ ...prev, [idx]: !tasksVisible }))}
+                  >
+                    {tasksVisible ? "Hide quests" : `Quests (${tasks.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet-link"
+                    style={{ border: 0, background: "none", cursor: "pointer", fontSize: 12 }}
+                    disabled={synced || syncingTitle === m.title}
+                    onClick={() => void syncMilestoneToGoals(m.title)}
+                  >
+                    {synced ? "Tracked ✓" : "+ Track"}
+                  </button>
+                </div>
+
+                {tasksVisible && tasks.length > 0 && (
+                  <ul style={{ listStyle: "none", padding: 0, margin: "8px 0 0", display: "grid", gap: 6, borderTop: "1px solid var(--line-soft)", paddingTop: 8 }}>
+                    {tasks.map((t: any) => {
+                      const key = `${m.title}:${t.title}`;
+                      const done = Boolean(checkedTasks[key]);
+                      return (
+                        <li key={t.title} style={{ display: "flex", alignItems: "flex-start", gap: 7, fontSize: 12 }}>
+                          <input
+                            type="checkbox"
+                            checked={done}
+                            onChange={() => setCheckedTasks((prev) => ({ ...prev, [key]: !done }))}
+                            aria-label={`Mark ${t.title} complete`}
+                            style={{ marginTop: 2, width: 15, height: 15, flexShrink: 0 }}
+                          />
+                          <span style={{ opacity: done ? 0.6 : 1, textDecoration: done ? "line-through" : "none", color: "var(--ink)" }}>
+                            <b>{t.title}</b> ({t.minutes}m)
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+              {idx < levels.length - 1 && (
+                <div className={`journey-connector ${allDone ? "completed" : ""}`} aria-hidden="true">
+                  <span className="journey-path-line" />
+                  <ArrowRight size={14} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {r.firstStep && (
+        <div className="ai-compact-lines" style={{ marginTop: 14, padding: 12, borderRadius: 12, background: "var(--glass-soft)", border: "1px solid var(--border-glass)" }}>
+          <p>
+            <strong>🎯 Next Action:</strong> {r.nextAction || r.firstStep}
+          </p>
+          <p>
+            <strong>⏱ Time Needed:</strong> {r.timeRequired || "30–45 min today"}
+          </p>
+          <p>
+            <strong>📈 Hiring Impact:</strong> {r.expectedHiringImpact || "Unlocks next milestone badge & callback momentum."}
+          </p>
+        </div>
+      )}
+      <MentorIntelligencePanel r={r} hideTop />
+    </section>
+  );
+}
+
+function Result({
+  mode,
+  result: r,
+  onSpeak,
+  speakLabel,
+}: {
+  mode: Mode;
+  result: Record<string, any>;
+  onSpeak?: (text: string) => void;
+  speakLabel?: string;
+}) {
+  const [showMoreAnalysis, setShowMoreAnalysis] = useState(false);
+
+  if (mode === "analysis") {
+    const strengths = Array.isArray(r.strengths) ? r.strengths : [];
+    const gaps = Array.isArray(r.gaps) ? r.gaps : [];
     return (
       <section className="result-card">
-        <h2>Your career snapshot</h2>
-        <p>{r.summary}</p>
+        <h2>Career Readiness &amp; Visual Skill Tree</h2>
         <ScoreLine label="Career readiness" value={r.careerReadiness} />
-        <ResultList title="Your strengths" items={r.strengths} />
-        <ResultList title="Skills to build" items={r.gaps} />
-        <ResultList title="Opportunities" items={r.opportunities} />
-        <ResultList title="Risks to plan for" items={r.risks} />
-        <ResultActions items={(Array.isArray(r.actions) ? r.actions : []).map((a: any) => `${a.title} — ${a.reason}`)} />
+
+        <div className="skill-tree-canvas" style={{ marginTop: 14 }}>
+          <div className="tree-root-node">
+            <Zap size={15} />
+            <span>Target Readiness: {r.careerReadiness ?? 75}%</span>
+          </div>
+          <div className="tree-branches">
+            <div className="tree-branch-col">
+              <div className="tree-branch-label">Unlocked Core Skills</div>
+              <div className="tree-node-stack">
+                {strengths.slice(0, 4).map((s: string, idx: number) => (
+                  <div className="tree-node unlocked" key={idx}>
+                    <span className="tree-node-dot">
+                      <Check size={12} />
+                    </span>
+                    <div>
+                      <b>{s}</b>
+                      <small>Verified strength</small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="tree-branch-col">
+              <div className="tree-branch-label">Priority Unlocks</div>
+              <div className="tree-node-stack">
+                {gaps.slice(0, 4).map((g: string, idx: number) => (
+                  <Link href={`/learning?q=${encodeURIComponent(g)}`} className={`tree-node ${idx === 0 ? "next" : "locked"}`} key={idx}>
+                    <span className="tree-node-dot">
+                      {idx === 0 ? <Play size={11} fill="currentColor" /> : <Lock size={12} />}
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <b>{g}</b>
+                      <small>{idx === 0 ? "Up Next · +100 XP" : "Unlock course"}</small>
+                    </div>
+                    <ArrowRight size={13} />
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="ai-compact-lines" style={{ marginTop: 14 }}>
+          <p>
+            <strong>🎯 Next Action:</strong> {r.nextAction || `Unlock ${gaps[0] || "your top priority skill"} now`}
+          </p>
+          <p>
+            <strong>⏱ Time Needed:</strong> {r.timeRequired || "Week 1 · 4–6 hours"}
+          </p>
+          <p>
+            <strong>📈 Hiring Impact:</strong> {r.expectedHiringImpact || r.summary}
+          </p>
+        </div>
+
+        <div className="ai-action-row" style={{ marginTop: 12 }}>
+          <Link className="button button-primary" href={`/learning?q=${encodeURIComponent(gaps[0] || "")}`} style={{ minHeight: 36, padding: "0 14px", fontSize: 12.5 }}>
+            Start unlocking <ArrowRight size={13} />
+          </Link>
+          <button type="button" className="show-more-btn" onClick={() => setShowMoreAnalysis((v) => !v)}>
+            {showMoreAnalysis ? (
+              <>
+                Show less <ChevronUp size={13} />
+              </>
+            ) : (
+              <>
+                Show more <ChevronDown size={13} />
+              </>
+            )}
+          </button>
+        </div>
+
+        {showMoreAnalysis && (
+          <div style={{ marginTop: 12 }}>
+            <ResultList title="Opportunities" items={r.opportunities} />
+            <ResultList title="Risks to watch" items={r.risks} />
+            <ResultActions items={(Array.isArray(r.actions) ? r.actions : []).map((a: any) => `${a.title} — ${a.reason}`)} />
+            <MentorIntelligencePanel r={r} />
+          </div>
+        )}
       </section>
     );
+  }
+
   if (mode === "matches")
     return (
       <section className="result-card">
-        <h2>Paths to explore</h2>
-        <p>These are hypotheses to investigate, not promises. Validate fit through conversations and small experiments.</p>
+        <h2>Top Role Matches</h2>
         {(Array.isArray(r.matches) ? r.matches : []).map((m: any) => (
           <article className="match-result" key={m.title}>
             <div className="match-result-head">
               <div>
                 <h3>{m.title}</h3>
                 <span>
-                  {m.difficulty} to enter · {m.salary}
+                  {m.difficulty} · {m.salary}
                 </span>
               </div>
               <strong>
@@ -502,57 +1087,46 @@ function Result({ mode, result: r }: { mode: Mode; result: Record<string, any> }
             </div>
             <p>{m.description}</p>
             <div className="skill-chips">
-              {(Array.isArray(m.skills) ? m.skills : []).map((s: string) => (
+              {(Array.isArray(m.skills) ? m.skills : []).slice(0, 4).map((s: string) => (
                 <span key={s}>{s}</span>
               ))}
             </div>
           </article>
         ))}
+        <MentorIntelligencePanel r={r} hideTop />
       </section>
     );
-  if (mode === "roadmap")
-    return (
-      <section className="result-card">
-        <h2>{r.horizon || "Your roadmap"}</h2>
-        <p>{r.goal}</p>
-        {(Array.isArray(r.milestones) ? r.milestones : []).map((m: any) => (
-          <article className="milestone" key={m.title}>
-            <div className="milestone-dot" />
-            <div>
-              <span>{m.period}</span>
-              <h3>{m.title}</h3>
-              <p>{m.why}</p>
-              <ul>
-                {(Array.isArray(m.tasks) ? m.tasks : []).map((t: any) => (
-                  <li key={t.title}>
-                    <CheckCircle2 size={14} />
-                    <div>
-                      <b>{t.title}</b>
-                      <small>
-                        {t.description} · {t.minutes} min
-                      </small>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </article>
-        ))}
-        <div className="first-step">
-          <b>Start here</b>
-          <p>{r.firstStep}</p>
-        </div>
-      </section>
-    );
+  if (mode === "roadmap") return <RoadmapInteractive r={r} />;
   return (
     <section className="result-card">
-      <h2>A thought from Nova</h2>
-      <p className="coach-response">{r.response}</p>
-      <ResultList title="A few next steps" items={r.nextSteps} />
-      <div className="follow-up">
-        <b>To keep going</b>
-        <p>{r.oneQuestion}</p>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+        <h2>Nova Next Move</h2>
+        {onSpeak && (r.nextAction || r.response) && (
+          <button type="button" className="sim-timer-btn" onClick={() => onSpeak(String(r.nextAction || r.response))}>
+            <Volume2 size={13} /> {speakLabel || "Read aloud"}
+          </button>
+        )}
       </div>
+      <div className="ai-compact-lines" style={{ marginTop: 10 }}>
+        <p>
+          <strong>🎯 Next Action:</strong> {r.nextAction || r.response}
+        </p>
+        <p>
+          <strong>⏱ Time Needed:</strong> {r.timeRequired || "15–30 min today"}
+        </p>
+        <p>
+          <strong>📈 Hiring Impact:</strong> {r.expectedHiringImpact || "Builds direct interview-ready proof."}
+        </p>
+      </div>
+      <div className="ai-action-row">
+        <Link className="button button-primary" href={r.recommendations?.[0]?.href || "/learning"} style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}>
+          <Sparkles size={14} /> Start now <ArrowRight size={13} />
+        </Link>
+        {r.oneQuestion && (
+          <span style={{ fontSize: 12.5, color: "var(--muted)" }}>{r.oneQuestion}</span>
+        )}
+      </div>
+      <MentorIntelligencePanel r={r} hideTop />
     </section>
   );
 }
@@ -592,23 +1166,73 @@ function ResultActions({ items }: { items?: string[] }) {
 }
 
 export function ResumeTool() {
+  const { lang } = useLanguage();
   const [file, setFile] = useState<File | null>(null);
+  const [resumeText, setResumeText] = useState("");
+  const [inputMode, setInputMode] = useState<"upload" | "paste" | "profile">("upload");
   const [role, setRole] = useState("");
+  const [savedRoles, setSavedRoles] = useState<{ id: string; company: string; role_title: string; job_description?: string }[]>([]);
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [jobDescription, setJobDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [result, setResult] = useState<any>(null);
+  const [savedRewrites, setSavedRewrites] = useState<Record<number, boolean>>({});
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetch("/api/profile").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/applications").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([pData, aData]) => {
+      if (cancelled) return;
+      if (pData?.profile?.dream_career) {
+        setRole((curr) => curr || String(pData.profile.dream_career));
+      }
+      if (Array.isArray(aData?.applications)) {
+        setSavedRoles(aData.applications.slice(0, 12));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function pickSavedRole(appId: string) {
+    setSelectedRoleId(appId);
+    const found = savedRoles.find((r) => r.id === appId);
+    if (!found) return;
+    setRole(`${found.role_title} at ${found.company}`);
+    if (found.job_description) {
+      setJobDescription(found.job_description);
+    }
+  }
 
   const go = async () => {
-    if (!file) {
-      setError("Choose a resume file first.");
+    if (inputMode === "upload" && !file) {
+      setError("Choose a resume file first, or switch to Paste text / Profile & Memory.");
+      return;
+    }
+    if (inputMode === "paste" && resumeText.trim().length < 60) {
+      setError("Paste at least a few resume bullets or summary lines (60+ characters).");
       return;
     }
     setBusy(true);
     setError("");
+    setNotice("");
+    setSavedRewrites({});
     try {
       const form = new FormData();
-      form.append("file", file);
+      if (inputMode === "upload" && file) form.append("file", file);
+      if (inputMode === "paste") form.append("resumeText", resumeText.trim());
+      if (inputMode === "profile") form.append("useProfileMemory", "true");
       form.append("targetRole", role);
+      form.append("lang", lang);
+      if (selectedRoleId) form.append("applicationId", selectedRoleId);
+      if (jobDescription.trim()) form.append("jobDescription", jobDescription.trim());
+
       const r = await fetch("/api/resume", { method: "POST", body: form });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || "Resume review failed");
@@ -620,6 +1244,38 @@ export function ResumeTool() {
     }
   };
 
+  async function saveBulletToMemory(idx: number, bullet: { before: string; after: string; why: string }) {
+    try {
+      const r = await fetch("/api/career-os", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "memory.create",
+          category: "achievement",
+          title: bullet.after.slice(0, 140),
+          detail: `Resume bullet tailored for ${role || "target role"}: ${bullet.after}\n\nWhy it works: ${bullet.why}`,
+          evidence: `Rewritten from: "${bullet.before.slice(0, 140)}"`,
+        }),
+      });
+      if (r.ok) {
+        setSavedRewrites((prev) => ({ ...prev, [idx]: true }));
+        setNotice("Rewritten bullet saved to Career Memory.");
+      }
+    } catch {
+      setNotice("Could not save bullet right now.");
+    }
+  }
+
+  async function copyBullet(idx: number, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(null), 2000);
+    } catch {}
+  }
+
+  const keywordGapQuery = Array.isArray(result?.keywords) ? result.keywords.slice(0, 3).join(", ") : "";
+
   return (
     <div className="tool-layout">
       <section className="tool-intro">
@@ -627,23 +1283,91 @@ export function ResumeTool() {
           <UploadCloud size={20} />
         </div>
         <div className="eyebrow">CAREERNOVA · RESUME STUDIO</div>
-        <h1>Your experience deserves to read clearly.</h1>
-        <p>Get specific, role-aware feedback on clarity, relevance, and how your impact comes through.</p>
+        <h1>Tailor your experience to the role in 60 seconds.</h1>
+        <p>Audit against a saved job posting, get role-specific bullet rewrites, and save your strongest proof into Career Memory.</p>
       </section>
       <div className="tool-card">
+        {savedRoles.length > 0 && (
+          <label className="field">
+            Tailor to a saved role (optional)
+            <select value={selectedRoleId} onChange={(e) => pickSavedRole(e.target.value)}>
+              <option value="">General role check (no specific job linked)</option>
+              {savedRoles.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.role_title} · {r.company}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
         <label className="field">
           Target role <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="e.g. Product designer" />
         </label>
-        <label className="upload-box">
-          <input
-            type="file"
-            accept=".pdf,.txt,.md,text/plain,application/pdf"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
+
+        <div className="memory-filter-tabs" role="tablist" aria-label="Resume input method" style={{ marginTop: 12 }}>
+          {(
+            [
+              ["upload", "Upload PDF / TXT"],
+              ["paste", "Paste resume text"],
+              ["profile", "Use saved Profile & Memory"],
+            ] as const
+          ).map(([modeKey, labelText]) => (
+            <button
+              key={modeKey}
+              type="button"
+              className={inputMode === modeKey ? "active" : ""}
+              onClick={() => {
+                setInputMode(modeKey);
+                setError("");
+              }}
+            >
+              {labelText}
+            </button>
+          ))}
+        </div>
+
+        {inputMode === "upload" ? (
+          <label className="upload-box">
+            <input
+              type="file"
+              accept=".pdf,.txt,.md,text/plain,application/pdf"
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
+            />
+            <UploadCloud size={23} />
+            <b>{file ? file.name : "Drop your resume here or browse"}</b>
+            <span>PDF or plain text · Max 4 MB</span>
+          </label>
+        ) : inputMode === "paste" ? (
+          <label className="field">
+            Paste your resume bullets or summary
+            <textarea
+              rows={6}
+              value={resumeText}
+              onChange={(e) => setResumeText(e.target.value)}
+              placeholder="Paste your experience bullets, projects, and skills here…"
+            />
+          </label>
+        ) : (
+          <div className="memory-cue-box" style={{ marginTop: 8 }}>
+            <b>Instant audit from your saved Profile & Career Memory</b>
+            <span>Nova will evaluate your saved skills, experience summary, and Career Memory proof points against this role—no file upload needed.</span>
+          </div>
+        )}
+
+        <details style={{ marginTop: 10 }}>
+          <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 600, color: "var(--blue)" }}>
+            {jobDescription ? "Job description linked for keyword tailoring (click to edit)" : "+ Add job description to check exact keyword match"}
+          </summary>
+          <textarea
+            rows={4}
+            value={jobDescription}
+            onChange={(e) => setJobDescription(e.target.value)}
+            placeholder="Paste the job posting requirements here for ATS keyword matching…"
+            style={{ marginTop: 8, width: "100%", padding: 10, borderRadius: 8, border: "1px solid var(--input-border)", background: "var(--input-bg)", color: "var(--ink)", fontSize: 13 }}
           />
-          <UploadCloud size={23} />
-          <b>{file ? file.name : "Drop your resume here or browse"}</b>
-          <span>PDF or plain text · Max 4 MB</span>
-        </label>
+        </details>
+
         {error && <p className="form-error">{error}</p>}
         <button className="button button-primary tool-submit" disabled={busy} onClick={go}>
           {busy ? (
@@ -652,17 +1376,27 @@ export function ResumeTool() {
             </>
           ) : (
             <>
-              Review my resume <ArrowRight size={14} />
+              {jobDescription || selectedRoleId ? "Tailor resume to role" : "Review my resume"} <ArrowRight size={14} />
             </>
           )}
         </button>
       </div>
+
+      {notice && (
+        <div className="job-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice("")} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+
       {result && (
         <section className="result-card">
           <h2>Your resume review</h2>
           <p>{result.summary}</p>
           {[
-            ["ATS", result.atsScore],
+            ["ATS match", result.atsScore],
             ["Readability", result.readabilityScore],
             ["Recruiter appeal", result.recruiterScore],
           ].map(([k, v]) => (
@@ -679,14 +1413,46 @@ export function ResumeTool() {
                 <small>TRY</small>
                 <p>{x.after}</p>
                 <span>{x.why}</span>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                  <button type="button" className="sim-timer-btn" onClick={() => void copyBullet(i, x.after)}>
+                    <Copy size={12} /> {copiedIdx === i ? "Copied" : "Copy bullet"}
+                  </button>
+                  <button
+                    type="button"
+                    className="sim-timer-btn"
+                    disabled={Boolean(savedRewrites[i])}
+                    onClick={() => void saveBulletToMemory(i, x)}
+                  >
+                    {savedRewrites[i] ? (
+                      <>
+                        <Check size={12} color="var(--emerald)" /> Saved to Memory
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkPlus size={12} /> Save to Career Memory
+                      </>
+                    )}
+                  </button>
+                </div>
               </article>
             ))}
           </div>
-          <div className="skill-chips">
-            {(Array.isArray(result.keywords) ? result.keywords : []).map((k: string) => (
-              <span key={k}>{k}</span>
-            ))}
-          </div>
+          {Array.isArray(result.keywords) && result.keywords.length > 0 && (
+            <>
+              <div className="skill-chips">
+                {result.keywords.map((k: string) => (
+                  <span key={k}>{k}</span>
+                ))}
+              </div>
+              {keywordGapQuery && (
+                <div style={{ marginTop: 14 }}>
+                  <Link href={`/roadmap?gap=${encodeURIComponent(keywordGapQuery)}`} className="quiet-link">
+                    Build a 7-day plan for these keywords <ArrowRight size={13} />
+                  </Link>
+                </div>
+              )}
+            </>
+          )}
         </section>
       )}
     </div>

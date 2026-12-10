@@ -2,10 +2,27 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, ChevronRight, Clock3, Sparkles, Target } from "lucide-react";
-import { DailyLoop } from "@/components/daily-loop";
-import { ReferralCard } from "@/components/referral-card";
-import { ActivationChecklist, FeedbackCard, ProductTour } from "@/components/success-tools";
+import { useRouter } from "next/navigation";
+import {
+  ArrowRight,
+  BookOpen,
+  BriefcaseBusiness,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  FolderGit2,
+  Link2,
+  LoaderCircle,
+  Map,
+  Mic2,
+  Sparkles,
+} from "lucide-react";
+import { CourseThumbnailVideo } from "@/components/course-thumbnail";
+import { useLanguage } from "@/components/language-provider";
+import { NovaAvatar } from "@/components/nova-avatar";
+import { LevelProgressionMap, VisualSkillTree } from "@/components/visual-progression";
+import type { MentorSynthesis } from "@/lib/mentor-context";
 
 type Data = {
   profile: any;
@@ -13,28 +30,112 @@ type Data = {
   tasks: { title: string; href: string; tag: string }[];
   goals: any[];
   matches: any[];
+  savedJobs?: { id: string; company: string; role_title: string; location: string; status: string }[];
+  roadmapProgress?: { goal: string; horizon: string; milestoneCount: number; taskCount: number } | null;
+  interviewSummary?: { sessions: number; latestScore: number | null };
+  completedLearning?: { id: string; title: string; detail?: string }[];
+  mentorSynthesis?: MentorSynthesis;
+};
+
+type MentorBrief = {
+  label: string;
+  headline: string;
+  reason: string;
+  expectedHiringImpact?: string;
+  timeRequired?: string;
+  nextAction?: string;
+  confidenceLevel?: string;
+  ctaLabel: string;
+  href: string;
+  position?: MentorSynthesis["position"];
+  analysisSteps?: string[];
+  topSkill?: string;
+  topCourse?: MentorSynthesis["topCourse"];
+  topProject?: MentorSynthesis["topProject"];
+  topRoadmapStep?: MentorSynthesis["topRoadmapStep"];
+  topJob?: MentorSynthesis["topJob"];
+  confidence?: string;
+  recommendations?: MentorSynthesis["recommendations"];
+  gamification?: MentorSynthesis["gamification"];
+  skillTree?: MentorSynthesis["skillTree"];
 };
 
 export function DashboardData() {
+  const router = useRouter();
+  const { t } = useLanguage();
   const [d, setD] = useState<Data | null>(null);
+  const [brief, setBrief] = useState<MentorBrief | null>(null);
+  const [quickUrl, setQuickUrl] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
   const [error, setError] = useState("");
+  const [showMoreBrief, setShowMoreBrief] = useState(false);
+  const [showAllActions, setShowAllActions] = useState(false);
+  const [playingTopVideo, setPlayingTopVideo] = useState(false);
 
   useEffect(() => {
-    fetch("/api/dashboard")
-      .then(async (r) => {
+    Promise.all([
+      fetch("/api/dashboard").then(async (r) => {
         const x = await r.json().catch(() => ({}));
         if (!r.ok) throw Error(x.error || "Could not load your dashboard.");
-        setD(x);
+        return x;
+      }),
+      fetch("/api/mentor-brief")
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ])
+      .then(([dashData, briefData]) => {
+        setD(dashData);
+        if (briefData?.brief) setBrief(briefData.brief);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load your dashboard."));
   }, []);
+
+  async function quickImportRole(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = quickUrl.trim();
+    if (!clean) return;
+    setImporting(true);
+    setImportError("");
+    try {
+      const impRes = await fetch("/api/applications/import-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: clean }),
+      });
+      const impData = await impRes.json().catch(() => ({}));
+      if (!impRes.ok) throw new Error(impData.error || "Could not read that job URL.");
+
+      const imp = impData.imported || {};
+      const createRes = await fetch("/api/applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          company: imp.company || "Target Company",
+          role_title: imp.role_title || "Target Role",
+          location: imp.location || "",
+          job_url: imp.job_url || clean,
+          job_description: imp.job_description || "",
+          next_action: imp.next_action || "Run role fit check",
+          status: "researching",
+        }),
+      });
+      const created = await createRes.json().catch(() => ({}));
+      if (!createRes.ok) throw new Error(created.error || "Could not save imported role.");
+      router.push(created.application?.id ? `/applications?focus=${created.application.id}` : "/applications");
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "Could not import job URL.");
+    } finally {
+      setImporting(false);
+    }
+  }
 
   if (error) {
     return (
       <div className="page-wrap">
         <header className="topbar" />
         <p className="form-error">We could not load your dashboard. Please try again.</p>
-        <button className="button" onClick={() => location.reload()}>
+        <button className="button button-primary" onClick={() => location.reload()} style={{ minHeight: 40, padding: "0 16px", marginTop: 10 }}>
           Try again
         </button>
       </div>
@@ -58,14 +159,32 @@ export function DashboardData() {
   }
 
   const name = d.profile?.display_name?.split(" ")[0] || "there";
-  const avg = d.goals.length ? Math.round(d.goals.reduce((n, g) => n + (g.progress || 0), 0) / d.goals.length) : null;
-  const chartGoals = d.goals.slice(0, 4);
+  const careerScoreMetric = d.metrics[0];
+  const interviewMetric = d.metrics[3];
+  const savedJobs = d.savedJobs || [];
+  const completedLearning = d.completedLearning || [];
+  const synthesis = d.mentorSynthesis;
+  const position = brief?.position || synthesis?.position;
+  const topSkill = brief?.topSkill || synthesis?.topSkill || "TypeScript";
+  const topCourse = brief?.topCourse || synthesis?.topCourse;
+  const topJob = brief?.topJob || synthesis?.topJob;
+  const analysisSteps = brief?.analysisSteps || synthesis?.analysisSteps || [];
+  const recommendations = brief?.recommendations || synthesis?.recommendations || [];
+  const gamification = brief?.gamification || synthesis?.gamification;
+  const skillTree = brief?.skillTree || synthesis?.skillTree;
+  const overallScore = position?.careerScore ?? careerScoreMetric?.score ?? 0;
+
+  const primaryActionTitle = brief?.nextAction || recommendations[0]?.nextAction || `Start ${topCourse?.title || topSkill}`;
+  const timeNeededLine = brief?.timeRequired || synthesis?.timeRequired || topCourse?.duration || "Week 1 · 4–6 hours";
+  const whyLine = recommendations[0]?.why || `Closes your #1 gap (${topSkill}) for ${position?.targetRole || "your target role"}.`;
+  const impactLine =
+    brief?.expectedHiringImpact || recommendations[0]?.hiringImpact || `Raises match score toward 85%+ for ${topJob?.title || "target roles"}.`;
 
   return (
     <div className="page-wrap">
       <header className="topbar">
         <div className="crumb">
-          YOUR SPACE <ChevronRight size={13} /> OVERVIEW
+          YOUR SPACE <ChevronRight size={13} /> {t("nav.overview").toUpperCase()}
         </div>
         <div className="top-actions">
           <Link className="icon-button" href="/profile" aria-label="Profile settings">
@@ -75,220 +194,318 @@ export function DashboardData() {
         </div>
       </header>
 
-      <section className="welcome-row">
-        <div>
-          <div className="eyebrow">YOUR CAREER, IN MOTION</div>
-          <h1>Welcome back, {name}</h1>
-          <p>A clear next step can change the shape of a week.</p>
-        </div>
-        <Link className="button button-primary" href="/career">
-          <Sparkles size={15} /> Explore career options
-        </Link>
-      </section>
-
-      <ProductTour />
-      <ActivationChecklist />
-      <DailyLoop />
-
-      <div className="dash-grid metrics-grid">
-        {d.metrics.map((m) => (
-          <Metric key={m.title} {...m} />
-        ))}
-      </div>
-
-      <div className="dash-grid main-grid">
-        <section className="panel progress-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Your goals</h2>
-              <p>{d.goals.length ? "Progress you have chosen to track." : "Set a direction that matters to you."}</p>
+      {/* 1. 3-Second Visual Hero: 🎯 Next Action / ⏱ Time Needed / 📈 Hiring Impact */}
+      <section className="command-hero" aria-label="AI Career Command Center">
+        <div className="command-hero-grid">
+          <div>
+            <div className="command-mentor-row">
+              <NovaAvatar size={48} alt="Nova AI Career Mentor" />
+              <div>
+                <div className="eyebrow">
+                  <Sparkles size={12} /> {t("dash.welcomeBack").toUpperCase()}, {name.toUpperCase()}
+                </div>
+                <h1>{position?.targetRole || "Your AI Career Journey"}</h1>
+              </div>
             </div>
-            <Link className="quiet-link" href="/goals">
-              {d.goals.length ? "All goals" : "Create a goal"}
-              <ArrowRight size={13} />
-            </Link>
-          </div>
-          {d.goals.length ? (
-            <>
-              <div className="goal-summary">
-                <b>{avg}%</b>
-                <span>
-                  average progress across {d.goals.length} active {d.goals.length === 1 ? "goal" : "goals"}
-                </span>
+
+            <div className="command-brief-box">
+              <div className="ai-compact-lines">
+                <p>
+                  <strong>🎯 Next Action:</strong> {primaryActionTitle}
+                </p>
+                <p>
+                  <strong>💡 Why it matters:</strong> {whyLine}
+                </p>
+                <p>
+                  <strong>📈 Hiring Impact:</strong> {impactLine}
+                </p>
               </div>
 
-              {chartGoals.length >= 2 && (
-                <div className="svg-chart-wrap" style={{ marginBottom: 12 }}>
-                  <svg
-                    viewBox="0 0 420 74"
-                    style={{ width: "100%", height: 74, display: "block" }}
-                    role="img"
-                    aria-label="Goal completion distribution chart"
-                  >
-                    {chartGoals.map((g, idx) => {
-                      const colW = 420 / chartGoals.length;
-                      const barW = Math.min(54, colW - 22);
-                      const x = idx * colW + (colW - barW) / 2;
-                      const pct = Math.max(4, Math.min(100, Number(g.progress) || 0));
-                      const barH = Math.round((pct / 100) * 44);
-                      return (
-                        <g key={g.id}>
-                          <rect x={x} y={10} width={barW} height={44} rx="6" fill="#eff6ff" />
-                          <rect x={x} y={10 + (44 - barH)} width={barW} height={barH} rx="6" fill="#2563eb" />
-                          <text
-                            x={x + barW / 2}
-                            y={68}
-                            textAnchor="middle"
-                            fontSize="11"
-                            fontWeight="600"
-                            fill="#475569"
-                          >
-                            Goal {idx + 1} ({pct}%)
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
+              <div className="ai-action-row">
+                <Link className="button button-primary" href={brief?.href || `/learning?q=${encodeURIComponent(topSkill)}`} style={{ minHeight: 40, padding: "0 16px", fontSize: 13 }}>
+                  <Sparkles size={14} /> Start now <ArrowRight size={14} />
+                </Link>
+                <button
+                  type="button"
+                  className="show-more-btn"
+                  onClick={() => setShowMoreBrief((v) => !v)}
+                  aria-expanded={showMoreBrief}
+                >
+                  {showMoreBrief ? (
+                    <>
+                      Show less <ChevronUp size={14} />
+                    </>
+                  ) : (
+                    <>
+                      Show more <ChevronDown size={14} />
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {showMoreBrief && (
+                <div className="ai-expanded-box">
+                  <div className="ai-expanded-meta">
+                    <span>⏱ Time: {timeNeededLine}</span>
+                    {(brief?.confidenceLevel || synthesis?.confidenceLevel) && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>Confidence: {brief?.confidenceLevel || synthesis?.confidenceLevel}</span>
+                      </>
+                    )}
+                  </div>
+                  {analysisSteps.length > 0 && (
+                    <ul className="mentor-steps-list">
+                      {analysisSteps.map((step) => (
+                        <li key={step}>{step}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
-
-              {d.goals.slice(0, 3).map((g) => (
-                <div className="dash-goal" key={g.id}>
-                  <div>
-                    <b>{g.title}</b>
-                    <span>{g.category}</span>
-                  </div>
-                  <strong>{g.progress}%</strong>
-                  <div className="goal-bar">
-                    <i style={{ width: `${g.progress}%` }} />
-                  </div>
-                </div>
-              ))}
-            </>
-          ) : (
-            <div className="empty-panel">
-              <div className="empty-mark">
-                <Target size={18} />
-              </div>
-              <b>Your goals start here.</b>
-              <p>Choose an outcome and Nova can help you find a first step.</p>
-              <Link className="quiet-link" href="/goals">
-                Set a career goal <ArrowRight size={13} />
-              </Link>
-            </div>
-          )}
-        </section>
-
-        <section className="panel tasks-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Good next steps</h2>
-              <p>Build your career workspace.</p>
             </div>
           </div>
-          {d.tasks.length ? (
-            d.tasks.map((t, i) => (
-              <Link className="focus-task" href={t.href} key={t.href}>
-                <span className="task-box">
-                  <Clock3 size={15} />
+
+          <div className="command-side-stack">
+            <div className="command-score-strip">
+              <div>
+                <span className="eyebrow-sm" style={{ color: "var(--blue)" }}>
+                  {t("dash.careerScore").toUpperCase()}
                 </span>
-                <div className="focus-copy">
-                  <b>{t.title}</b>
-                  <div>
-                    <span className="tag">{t.tag}</span>
-                  </div>
-                </div>
-                <span className="task-index">0{i + 1}</span>
-              </Link>
-            ))
-          ) : (
-            <div className="empty-panel compact">
-              <b>You’ve set up your career workspace.</b>
-              <p>Choose an area to keep moving.</p>
-            </div>
-          )}
-          <Link href="/roadmap" className="add-task">
-            Open my roadmap <ArrowRight size={13} />
-          </Link>
-        </section>
-      </div>
-
-      <div className="dash-grid lower-grid">
-        <section className="panel matches-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Career paths</h2>
-              <p>From your latest personalized career match.</p>
-            </div>
-            <Link className="quiet-link" href="/career">
-              Explore paths <ArrowRight size={13} />
-            </Link>
-          </div>
-          {d.matches.length ? (
-            d.matches.slice(0, 3).map((m, i) => (
-              <div className="match-row" key={m.title}>
-                <div className="match-emoji">{["01", "02", "03"][i]}</div>
-                <div className="match-meta">
-                  <b>{m.title}</b>
-                  <small>{m.description}</small>
-                </div>
-                <div className="match-score">
-                  <b>{m.score}%</b>
-                  <small>ALIGNMENT</small>
-                </div>
-                <ArrowUpRight size={15} />
+                <b>
+                  {overallScore || "—"}
+                  <span style={{ fontSize: 14, fontWeight: 500, color: "var(--muted)", marginLeft: 3 }}>/100</span>
+                </b>
+                <small>{gamification ? `Level ${gamification.level} · ${gamification.xp} XP` : position?.stageLabel}</small>
               </div>
-            ))
-          ) : (
-            <div className="empty-panel compact">
-              <p>Your matches appear after you run the career match engine.</p>
-              <Link className="quiet-link" href="/career">
-                Find matching roles <ArrowRight size={13} />
+              <div
+                className="metric-ring rainbow"
+                style={{ width: 66, height: 66, "--progress": `${Math.max(4, Math.min(overallScore, 100))}%` } as React.CSSProperties}
+              >
+                <span style={{ fontSize: 13 }}>{overallScore ? `${overallScore}%` : "·"}</span>
+              </div>
+            </div>
+
+            <form className="command-import-form" onSubmit={(e) => void quickImportRole(e)}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--ink)" }}>
+                <Link2 size={14} color="var(--blue)" /> {t("dash.quickImportTitle")}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <input
+                  type="url"
+                  value={quickUrl}
+                  onChange={(e) => setQuickUrl(e.target.value)}
+                  placeholder="https://company.com/careers/role"
+                  aria-label="Paste a job URL to import straight into your tracker"
+                />
+                <button
+                  type="submit"
+                  className="button button-primary"
+                  disabled={importing || !quickUrl.trim()}
+                  style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}
+                >
+                  {importing ? (
+                    <>
+                      <LoaderCircle className="spin" size={14} /> Importing…
+                    </>
+                  ) : (
+                    <>
+                      {t("dash.importBtn")} <ArrowRight size={13} />
+                    </>
+                  )}
+                </button>
+              </div>
+              {importError && (
+                <small role="alert" style={{ color: "var(--rose)", fontSize: 12 }}>
+                  {importError}
+                </small>
+              )}
+            </form>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Game-Style Career Journey Map: 🏠 Village -> ⚔️ Forest -> 🔥 Mountain -> 🚀 City -> 👑 Kingdom */}
+      {gamification && (
+        <LevelProgressionMap
+          xp={gamification.xp}
+          level={gamification.level}
+          levelTitle={gamification.levelTitle}
+          nextLevelXp={gamification.nextLevelXp}
+          levelProgressPct={gamification.levelProgressPct}
+          streakDays={gamification.streakDays}
+          weeklyChallenge={gamification.weeklyChallenge}
+          levels={gamification.levels}
+          badges={gamification.badges}
+        />
+      )}
+
+      {/* 3. Visual Split: Recommended Video Course Card (Embedded Player) + Visual Skill Tree */}
+      <div className="command-visual-grid">
+        {topCourse && (
+          <section className="panel visual-course-panel" aria-label="Recommended course ready for you">
+            <div className="panel-heading">
+              <div>
+                <h2>Recommended For You Now</h2>
+                <p>No search needed — click play to watch inline for {topSkill}</p>
+              </div>
+              <Link className="quiet-link" href="/learning">
+                All paths <ArrowRight size={13} />
               </Link>
             </div>
-          )}
-        </section>
 
-        <aside className="coach-card">
-          <div className="coach-top">
-            <span className="coach-spark">
-              <Sparkles size={15} />
-            </span>
-            <span>YOUR PERSONAL CAREER PARTNER</span>
+            <div className="visual-course-body">
+              <CourseThumbnailVideo
+                title={topCourse.title}
+                videoTitle={topCourse.videoTitle}
+                videoUrl={topCourse.videoUrl}
+                duration={topCourse.duration}
+                difficulty={topCourse.difficulty}
+                provider={topCourse.provider}
+                path={topCourse.path}
+                thumbnailKey={topCourse.thumbnailKey}
+                playing={playingTopVideo}
+                onTogglePlay={setPlayingTopVideo}
+              />
+
+              <div className="visual-course-details">
+                <h3>{topCourse.title}</h3>
+                <div className="visual-meta-line">
+                  <span>{topCourse.provider}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{topCourse.duration}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{topCourse.difficulty}</span>
+                </div>
+                <div className="visual-project-chip">
+                  <FolderGit2 size={14} color="var(--purple)" />
+                  <span>
+                    <strong>Project:</strong> {topCourse.recommendedProject}
+                  </span>
+                </div>
+                <div className="ai-action-row" style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    onClick={() => setPlayingTopVideo((v) => !v)}
+                    style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}
+                  >
+                    {playingTopVideo ? "Close player" : "Play video"} <ArrowRight size={13} />
+                  </button>
+                  <Link className="quiet-link" href={`/learning?q=${encodeURIComponent(topSkill)}`}>
+                    Log XP (+100 XP) <ArrowRight size={12} />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {skillTree && (
+          <VisualSkillTree
+            targetRole={skillTree.targetRole}
+            unlockedCount={skillTree.unlockedCount}
+            totalCount={skillTree.totalCount}
+            nodes={skillTree.nodes}
+          />
+        )}
+      </div>
+
+      {/* 4. Compact 4-Card Workspace Pulse */}
+      <div
+        className="dash-grid"
+        style={{
+          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+          marginTop: 14,
+        }}
+      >
+        <Link href="/applications?discover=1" className="panel panel-interactive pulse-card">
+          <div className="pulse-top">
+            <span>{t("dash.savedJobs")}</span>
+            <BriefcaseBusiness size={16} color="var(--blue)" />
           </div>
-          <h3>A good plan starts with what matters to you.</h3>
-          <p>Share what you’re aiming for and what feels stuck. Nova will help you choose a useful next move.</p>
-          <Link className="button coach-button" href="/career">
-            Talk it through <ArrowRight size={14} />
-          </Link>
-          <div className="coach-orbit" />
-        </aside>
+          <b>{savedJobs.length || (topJob ? `${topJob.matchScore}% Top Match` : "Explore Jobs")}</b>
+          <small>{savedJobs[0] ? `${savedJobs[0].role_title} · ${savedJobs[0].company}` : topJob ? `${topJob.title} · ${topJob.company}` : "Save roles & run fit check"}</small>
+        </Link>
+
+        <Link href="/career?tab=roadmap" className="panel panel-interactive pulse-card">
+          <div className="pulse-top">
+            <span>{t("dash.roadmapProgress")}</span>
+            <Map size={16} color="var(--emerald)" />
+          </div>
+          <b>{gamification ? `Level ${gamification.level} / 5` : d.roadmapProgress?.horizon || "90 Days"}</b>
+          <small>{d.roadmapProgress ? `${d.roadmapProgress.milestoneCount} milestones active` : "Interactive career journey map"}</small>
+        </Link>
+
+        <Link href="/interview" className="panel panel-interactive pulse-card">
+          <div className="pulse-top">
+            <span>{t("dash.interviewReadiness")}</span>
+            <Mic2 size={16} color="var(--amber)" />
+          </div>
+          <b>{interviewMetric?.score != null ? `${interviewMetric.score}/100` : "Practice"}</b>
+          <small>{d.interviewSummary?.sessions ? `${d.interviewSummary.sessions} rounds scored` : "Timed voice + STAR scoring"}</small>
+        </Link>
+
+        <Link href="/learning" className="panel panel-interactive pulse-card">
+          <div className="pulse-top">
+            <span>{t("dash.completedLearning")}</span>
+            <BookOpen size={16} color="var(--purple)" />
+          </div>
+          <b>{completedLearning.length ? `${completedLearning.length} Completed` : "+100 XP Ready"}</b>
+          <small>{completedLearning[0] ? completedLearning[0].title : "Watch lesson & earn badge"}</small>
+        </Link>
       </div>
 
-      <ReferralCard />
-      <FeedbackCard />
+      {/* 5. Optional Expanded Action Cards ("Show More") */}
+      {recommendations.length > 0 && (
+        <div className="show-more-section">
+          <button
+            type="button"
+            className="show-more-wide-btn"
+            onClick={() => setShowAllActions((v) => !v)}
+            aria-expanded={showAllActions}
+          >
+            <Sparkles size={14} />
+            {showAllActions ? "Hide Nova action breakdown" : `Show more Nova actions (${recommendations.length})`}
+            {showAllActions ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+
+          {showAllActions && (
+            <div className="mentor-rec-grid" style={{ marginTop: 12 }}>
+              {recommendations.map((rec) => (
+                <article className="mentor-rec-card" key={rec.id}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <span className="mentor-rec-cat">{rec.category}</span>
+                    <span style={{ fontSize: 11.5, color: "var(--muted)", fontWeight: 600 }}>{rec.timeRequired}</span>
+                  </div>
+                  <h3>{rec.title}</h3>
+                  <div className="mentor-rec-meta">
+                    <span>
+                      <strong>Next Action:</strong> {rec.nextAction}
+                    </span>
+                    <span>
+                      <strong>Why it matters:</strong> {rec.why}
+                    </span>
+                    <span>
+                      <strong>Hiring impact:</strong> {rec.hiringImpact}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <Link className="button button-primary" href={rec.href} style={{ minHeight: 34, padding: "0 12px", fontSize: 12 }}>
+                      Start <ArrowRight size={12} />
+                    </Link>
+                    {completedLearning.some((c) => c.title.includes(rec.title)) && (
+                      <span style={{ fontSize: 12, color: "var(--emerald)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <CheckCircle2 size={13} /> Done
+                      </span>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
-  );
-}
-
-function Metric({ title, score, delta, tone }: { title: string; score: number | null; delta: string; tone: string }) {
-  const val = score === null ? 0 : Math.max(0, Math.min(score, 100));
-  return (
-    <section className="panel metric-card">
-      <div className="metric-head">
-        <span>{title}</span>
-        <ArrowUpRight size={14} />
-      </div>
-      <div className="metric-content">
-        <div>
-          <b>{score === null ? "—" : score}</b>
-          <span>{score === null ? "" : "/100"}</span>
-          <small>{delta}</small>
-        </div>
-        <div className={`metric-ring ${tone}`} style={{ "--progress": `${val}%` } as React.CSSProperties}>
-          <span>{score === null ? "·" : `${score}%`}</span>
-        </div>
-      </div>
-    </section>
   );
 }

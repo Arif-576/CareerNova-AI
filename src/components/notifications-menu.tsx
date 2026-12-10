@@ -143,7 +143,7 @@ export function NotificationsMenu() {
                     key={item.id}
                     className={`notif-item ${unread ? "unread" : ""}`}
                     onClick={() => openNotification(item)}
-                    style={{ width: "100%", borderLeft: 0, borderRight: 0, borderTop: 0, textAlign: "left", cursor: "pointer", background: unread ? "#f8faff" : "#fff" }}
+                    style={{ width: "100%", borderLeft: 0, borderRight: 0, borderTop: 0, textAlign: "left", cursor: "pointer", background: unread ? "var(--glass-tint)" : "transparent" }}
                   >
                     <span className={`notif-icon ${item.severity === "urgent" ? "urgent" : item.severity === "warn" ? "warn" : ""}`}>
                       <Icon size={15} />

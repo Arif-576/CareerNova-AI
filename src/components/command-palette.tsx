@@ -7,13 +7,16 @@ import {
   BarChart3,
   BookOpen,
   BriefcaseBusiness,
+  Check,
   Compass,
   FileText,
   HeartPulse,
   LayoutDashboard,
   LoaderCircle,
   Map,
+  Mic,
   Mic2,
+  MicOff,
   Plus,
   Search,
   Settings,
@@ -22,6 +25,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
+import { useLanguage } from "@/components/language-provider";
 
 type PaletteItem = {
   id: string;
@@ -61,20 +65,45 @@ const QUICK_ACTIONS: PaletteItem[] = [
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
+  const { lang, speechLocale } = useLanguage();
   const inputRef = useRef<HTMLInputElement>(null);
+  const recRef = useRef<any>(null);
   const [query, setQuery] = useState("");
   const [records, setRecords] = useState<PaletteItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [listening, setListening] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState("");
-  const [aiAnswer, setAiAnswer] = useState<{ response: string; nextSteps?: string[] } | null>(null);
+  const [aiAnswer, setAiAnswer] = useState<{
+    response: string;
+    nextAction?: string;
+    expectedHiringImpact?: string;
+    timeRequired?: string;
+    confidenceLevel?: string;
+    nextSteps?: string[];
+    recommendations?: {
+      category?: string;
+      title?: string;
+      why?: string;
+      hiringImpact?: string;
+      timeRequired?: string;
+      confidenceLevel?: string;
+      nextAction?: string;
+    }[];
+  } | null>(null);
+  const [showMoreAi, setShowMoreAi] = useState(false);
+  const [execBusy, setExecBusy] = useState<string | null>(null);
+  const [execStatus, setExecStatus] = useState("");
 
   useEffect(() => {
     if (!open) {
       setQuery("");
       setActiveIndex(0);
       setAiAnswer(null);
+      setShowMoreAi(false);
       setAiError("");
+      setExecBusy(null);
+      setExecStatus("");
       return;
     }
     const timer = setTimeout(() => inputRef.current?.focus(), 20);
@@ -186,7 +215,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       const res = await fetch("/api/coach", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "coach", tone: "coach", input: clean }),
+        body: JSON.stringify({ mode: "coach", tone: "coach", input: clean, lang }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Nova could not respond right now.");
@@ -195,6 +224,116 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       setAiError(err instanceof Error ? err.message : "Could not reach Nova AI.");
     } finally {
       setAiBusy(false);
+    }
+  }
+
+  function toggleVoiceSearch() {
+    if (typeof window === "undefined") return;
+    if (listening) {
+      try {
+        recRef.current?.stop();
+      } catch {}
+      setListening(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.lang = speechLocale;
+    rec.interimResults = false;
+    rec.onresult = (e: any) => {
+      const text = e.results?.[0]?.[0]?.transcript || "";
+      if (text.trim()) setQuery(text.trim());
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    recRef.current = rec;
+    rec.start();
+    setListening(true);
+  }
+
+  function parseRoleQuery(raw: string) {
+    const clean = raw.replace(/^add\s+(?:role|job)\s*:?\s*/i, "").trim();
+    const atMatch = clean.match(/^(.+?)\s+at\s+(.+)$/i);
+    if (atMatch) return { role_title: atMatch[1].trim(), company: atMatch[2].trim() };
+    const sepMatch = clean.match(/^(.+?)\s*[-–|·]\s*(.+)$/);
+    if (sepMatch) return { company: sepMatch[1].trim(), role_title: sepMatch[2].trim() };
+    return { company: clean.slice(0, 60), role_title: "Target Role" };
+  }
+
+  async function saveMemoryDirect(titleText: string, detailText?: string) {
+    setExecBusy("memory");
+    setExecStatus("");
+    try {
+      const title = titleText.replace(/^(?:save|log|remember)\s*:?\s*/i, "").trim().slice(0, 150);
+      const res = await fetch("/api/career-os", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "memory.create",
+          category: "achievement",
+          title: title.length >= 2 ? title : "Career note",
+          detail: (detailText || titleText).trim().slice(0, 3900),
+          evidence: "Captured via Command Palette",
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Could not save memory.");
+      setExecStatus("Saved to Career Memory.");
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : "Could not save to Career Memory.");
+    } finally {
+      setExecBusy(null);
+    }
+  }
+
+  async function createGoalDirect(goalTitle: string) {
+    setExecBusy("goal");
+    setExecStatus("");
+    try {
+      const cleanTitle = goalTitle.replace(/^(?:goal|track)\s*:?\s*/i, "").trim().slice(0, 190);
+      const res = await fetch("/api/goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: cleanTitle.length >= 2 ? cleanTitle : "Weekly career milestone",
+          category: "Get a job",
+          description: "Created from Command Palette",
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Could not create goal.");
+      setExecStatus("Goal added to your Goals tracker.");
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : "Could not create goal.");
+    } finally {
+      setExecBusy(null);
+    }
+  }
+
+  async function createRoleDirect(raw: string) {
+    setExecBusy("role");
+    setExecStatus("");
+    try {
+      const parsed = parseRoleQuery(raw);
+      const res = await fetch("/api/applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          company: parsed.company,
+          role_title: parsed.role_title,
+          status: "researching",
+          next_action: "Add job description & check role fit",
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Could not create role.");
+      onClose();
+      router.push(d.application?.id ? `/applications?focus=${d.application.id}` : "/applications");
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : "Could not add role.");
+    } finally {
+      setExecBusy(null);
     }
   }
 
@@ -255,6 +394,16 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             placeholder="Jump to a page, search roles or memories, or ask Nova AI…"
             aria-label="Command palette search"
           />
+          <button
+            type="button"
+            className="cmdk-close"
+            onClick={toggleVoiceSearch}
+            aria-label={listening ? "Stop voice search" : "Voice search"}
+            title="Voice search"
+            style={listening ? { background: "rgba(220,38,38,.14)", color: "var(--rose)", borderColor: "rgba(248,113,113,.45)" } : undefined}
+          >
+            {listening ? <MicOff size={14} /> : <Mic size={14} />}
+          </button>
           {query.trim().length >= 2 && (
             <button
               type="button"
@@ -273,7 +422,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         <div className="cmdk-body">
           {query.trim().length >= 2 && (
             <div className="cmdk-group">
-              <div className="cmdk-group-title">Nova AI assistant</div>
+              <div className="cmdk-group-title">Agentic actions</div>
               <button
                 type="button"
                 className="cmdk-item"
@@ -287,6 +436,55 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 </div>
                 <ArrowRight size={14} />
               </button>
+              <button
+                type="button"
+                className="cmdk-item"
+                onClick={() => void createRoleDirect(query)}
+                disabled={execBusy !== null}
+              >
+                {execBusy === "role" ? <LoaderCircle className="spin" size={16} /> : <BriefcaseBusiness size={16} />}
+                <div className="cmdk-item-text">
+                  <b>
+                    Track role: “{parseRoleQuery(query).role_title}” at “{parseRoleQuery(query).company}”
+                  </b>
+                  <small>Create role in pipeline immediately and open details</small>
+                </div>
+                <Plus size={14} />
+              </button>
+              <button
+                type="button"
+                className="cmdk-item"
+                onClick={() => void saveMemoryDirect(query)}
+                disabled={execBusy !== null}
+              >
+                {execBusy === "memory" ? <LoaderCircle className="spin" size={16} /> : <HeartPulse size={16} />}
+                <div className="cmdk-item-text">
+                  <b>Save to Career Memory: “{query.trim()}”</b>
+                  <small>Store as reusable achievement proof right now</small>
+                </div>
+                <Plus size={14} />
+              </button>
+              <button
+                type="button"
+                className="cmdk-item"
+                onClick={() => void createGoalDirect(query)}
+                disabled={execBusy !== null}
+              >
+                {execBusy === "goal" ? <LoaderCircle className="spin" size={16} /> : <Target size={16} />}
+                <div className="cmdk-item-text">
+                  <b>Set Goal: “{query.trim()}”</b>
+                  <small>Add straight to your active career milestones</small>
+                </div>
+                <Plus size={14} />
+              </button>
+            </div>
+          )}
+
+          {execStatus && (
+            <div className="cmdk-ai-box" role="status" style={{ borderColor: "var(--success-border)", background: "var(--success-bg)" }}>
+              <h3 style={{ color: "var(--success-text)", display: "flex", alignItems: "center", gap: 6 }}>
+                <Check size={14} /> {execStatus}
+              </h3>
             </div>
           )}
 
@@ -299,14 +497,104 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
           {aiAnswer && (
             <div className="cmdk-ai-box">
-              <h3>Nova guidance</h3>
-              <p>{aiAnswer.response}</p>
-              {Array.isArray(aiAnswer.nextSteps) && aiAnswer.nextSteps.length > 0 && (
-                <ul className="cmdk-ai-steps">
-                  {aiAnswer.nextSteps.map((step, idx) => (
-                    <li key={idx}>{step}</li>
-                  ))}
-                </ul>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                <h3 style={{ margin: 0 }}>Nova guidance</h3>
+                {aiAnswer.confidenceLevel && <span className="mentor-meta-tag confidence">{aiAnswer.confidenceLevel}</span>}
+              </div>
+              <div className="ai-compact-lines">
+                <p>
+                  <strong>🎯 Next Action:</strong> {aiAnswer.nextAction || aiAnswer.response}
+                </p>
+                <p>
+                  <strong>💡 Why it matters:</strong> {aiAnswer.recommendations?.[0]?.why || aiAnswer.response}
+                </p>
+                <p>
+                  <strong>📈 Hiring Impact:</strong> {aiAnswer.expectedHiringImpact || aiAnswer.recommendations?.[0]?.hiringImpact || "Advances your target role readiness."}
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  style={{ minHeight: 32, padding: "0 12px", fontSize: 12 }}
+                  onClick={() => {
+                    onClose();
+                    router.push("/learning");
+                  }}
+                >
+                  Start <ArrowRight size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="plain-close"
+                  onClick={() => setShowMoreAi((v) => !v)}
+                  aria-expanded={showMoreAi}
+                >
+                  {showMoreAi ? "Show less" : "Show more"}
+                </button>
+                <button
+                  type="button"
+                  className="plain-close"
+                  disabled={execBusy !== null}
+                  onClick={() => void saveMemoryDirect(`Nova guidance: ${query.trim()}`, aiAnswer.nextAction || aiAnswer.response)}
+                >
+                  Save to Memory
+                </button>
+                <button
+                  type="button"
+                  className="plain-close"
+                  disabled={execBusy !== null}
+                  onClick={() => void createGoalDirect(aiAnswer.nextSteps?.[0] || aiAnswer.nextAction || query)}
+                >
+                  Track Goal
+                </button>
+              </div>
+
+              {showMoreAi && (
+                <div style={{ marginTop: 10 }}>
+                  {aiAnswer.response && aiAnswer.nextAction && <p style={{ marginBottom: 6 }}>{aiAnswer.response}</p>}
+                  {Array.isArray(aiAnswer.nextSteps) && aiAnswer.nextSteps.length > 0 && (
+                    <ul className="cmdk-ai-steps">
+                      {aiAnswer.nextSteps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {Array.isArray(aiAnswer.recommendations) && aiAnswer.recommendations.length > 0 && (
+                    <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
+                      {aiAnswer.recommendations.slice(0, 2).map((rec, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: "8px 10px",
+                            borderRadius: 8,
+                            background: "var(--glass-surface-strong)",
+                            border: "1px solid var(--border-glass)",
+                            fontSize: 12,
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap", marginBottom: 3 }}>
+                            <strong style={{ color: "var(--blue)" }}>{rec.title}</strong>
+                            {rec.confidenceLevel && (
+                              <span style={{ color: "var(--success-text)", fontWeight: 700, fontSize: 11 }}>{rec.confidenceLevel}</span>
+                            )}
+                          </div>
+                          {rec.why && <span style={{ display: "block", color: "var(--body)" }}>Why selected: {rec.why}</span>}
+                          {rec.hiringImpact && (
+                            <span style={{ display: "block", color: "var(--muted)" }}>Expected impact: {rec.hiringImpact}</span>
+                          )}
+                          {rec.timeRequired && (
+                            <span style={{ display: "block", color: "var(--muted)" }}>Time required: {rec.timeRequired}</span>
+                          )}
+                          {rec.nextAction && (
+                            <span style={{ display: "block", color: "var(--ink)", fontWeight: 600 }}>Next action: {rec.nextAction}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

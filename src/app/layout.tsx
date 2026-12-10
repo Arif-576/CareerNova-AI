@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
+import { LanguageProvider, AccountLanguageSync } from "@/components/language-provider";
+import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
@@ -14,13 +16,20 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   const secretKey = process.env.CLERK_SECRET_KEY?.trim();
   const clerkConfigured = Boolean(publishableKey && secretKey);
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>
-        {clerkConfigured ? (
-          <ClerkProvider publishableKey={publishableKey}>{children}</ClerkProvider>
-        ) : (
-          children
-        )}
+        <ThemeProvider>
+          {clerkConfigured ? (
+            <ClerkProvider publishableKey={publishableKey}>
+              <LanguageProvider>
+                <AccountLanguageSync />
+                {children}
+              </LanguageProvider>
+            </ClerkProvider>
+          ) : (
+            <LanguageProvider>{children}</LanguageProvider>
+          )}
+        </ThemeProvider>
       </body>
     </html>
   );

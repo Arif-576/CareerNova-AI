@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
   output: "standalone",
+  serverExternalPackages: ["pdf-parse"],
   // Keep `next dev` artifacts separate from `next build` output. Both commands
   // otherwise mutate `.next`, which can leave a running dev server with stale
   // manifests or references to chunks that a build has replaced.

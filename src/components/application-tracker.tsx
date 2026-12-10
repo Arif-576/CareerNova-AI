@@ -1,18 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
+  Bookmark,
   BriefcaseBusiness,
+  Check,
   Columns3,
   ExternalLink,
+  Globe,
+  Link2,
   List,
   LoaderCircle,
+  Mic,
+  MicOff,
   Plus,
   Search,
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { useLanguage } from "@/components/language-provider";
+import type { JobMatchResult } from "@/lib/job-matcher";
 
 const stages = ["researching", "ready", "applied", "interview", "offer", "rejected", "withdrawn"] as const;
 const boardStages = ["researching", "ready", "applied", "interview", "offer"] as const;
@@ -47,18 +56,29 @@ const label: Record<Stage, string> = {
 };
 
 export function ApplicationTracker() {
+  const { t, speechLocale } = useLanguage();
   const [items, setItems] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [stage, setStage] = useState("all");
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<"priority" | "updated" | "followup">("priority");
-  const [viewMode, setViewMode] = useState<"list" | "board">("list");
+  const [viewMode, setViewMode] = useState<"list" | "board" | "discover">("list");
+  const [remoteOnly, setRemoteOnly] = useState(true);
+  const [discoverJobs, setDiscoverJobs] = useState<JobMatchResult[]>([]);
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [savingJobId, setSavingJobId] = useState<string | null>(null);
+  const [savedJobKeys, setSavedJobKeys] = useState<Record<string, boolean>>({});
+  const [voiceListening, setVoiceListening] = useState(false);
+  const recRef = useRef<any>(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [fitBusy, setFitBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [focusedId, setFocusedId] = useState("");
+  const [importUrl, setImportUrl] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
   const [form, setForm] = useState({
     company: "",
     role_title: "",
@@ -86,15 +106,108 @@ export function ApplicationTracker() {
     }
   }, []);
 
+  const searchJobs = useCallback(async (queryText: string, remoteFlag: boolean) => {
+    setDiscoverLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (queryText.trim()) params.set("q", queryText.trim());
+      if (remoteFlag) params.set("remote", "1");
+      const r = await fetch(`/api/jobs/search?${params.toString()}`);
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && Array.isArray(d.jobs)) setDiscoverJobs(d.jobs);
+    } catch {
+      // Fail gracefully
+    } finally {
+      setDiscoverLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void refresh();
+    return () => {
+      try {
+        recRef.current?.stop();
+      } catch {}
+    };
   }, [refresh]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setFocusedId(params.get("focus") || "");
     if (params.get("add") === "1") setOpen(true);
-  }, []);
+    const qParam = params.get("q") || "";
+    const remParam = params.get("remote") === "1";
+    const discoverParam = params.get("discover") === "1";
+    if (qParam) setSearch(qParam);
+    if (params.has("remote")) setRemoteOnly(remParam);
+    if (discoverParam) {
+      setViewMode("discover");
+      void searchJobs(qParam, params.has("remote") ? remParam : true);
+    }
+  }, [searchJobs]);
+
+  useEffect(() => {
+    if (viewMode === "discover" && !discoverJobs.length && !discoverLoading) {
+      void searchJobs(search, remoteOnly);
+    }
+  }, [viewMode, discoverJobs.length, discoverLoading, search, remoteOnly, searchJobs]);
+
+  function toggleVoiceJobSearch() {
+    if (typeof window === "undefined") return;
+    if (voiceListening) {
+      try {
+        recRef.current?.stop();
+      } catch {}
+      setVoiceListening(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.lang = speechLocale;
+    rec.interimResults = false;
+    rec.onresult = (event: any) => {
+      const spoken = (event.results?.[0]?.[0]?.transcript || "").trim();
+      if (spoken) {
+        setSearch(spoken);
+        if (viewMode === "discover") void searchJobs(spoken, remoteOnly);
+      }
+    };
+    rec.onerror = () => setVoiceListening(false);
+    rec.onend = () => setVoiceListening(false);
+    recRef.current = rec;
+    rec.start();
+    setVoiceListening(true);
+  }
+
+  async function saveDiscoveredJob(job: JobMatchResult) {
+    setSavingJobId(job.id);
+    setError("");
+    try {
+      const res = await fetch("/api/applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          company: job.company,
+          role_title: job.title,
+          location: job.location,
+          job_url: job.url,
+          job_description: `${job.description}\n\nRequired skills: ${job.tags.join(", ")}`,
+          status: "researching",
+          next_action: job.missingSkills.length ? `Close gap: ${job.missingSkills[0]}` : "Tailor resume & apply",
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Could not save job.");
+      setItems((current) => [d.application, ...current]);
+      setSavedJobKeys((prev) => ({ ...prev, [job.id]: true }));
+      setNotice(`Saved "${job.title}" at ${job.company} to your tracked pipeline.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save that job.");
+    } finally {
+      setSavingJobId(null);
+    }
+  }
 
   const today = new Date().toISOString().slice(0, 10);
 
@@ -162,6 +275,37 @@ export function ApplicationTracker() {
     }
   }
 
+  async function importFromUrl() {
+    const clean = importUrl.trim();
+    if (!clean) return;
+    setImporting(true);
+    setImportError("");
+    try {
+      const r = await fetch("/api/applications/import-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: clean }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw Error(d.error || "Could not import job posting from URL.");
+      const imp = d.imported || {};
+      setForm((prev) => ({
+        ...prev,
+        company: imp.company || prev.company,
+        role_title: imp.role_title || prev.role_title,
+        location: imp.location || prev.location,
+        job_url: imp.job_url || clean,
+        job_description: imp.job_description || prev.job_description,
+        next_action: imp.next_action || prev.next_action,
+      }));
+      setNotice("Imported role details from link. Review and save below.");
+    } catch (e) {
+      setImportError(e instanceof Error ? e.message : "Could not read that job URL.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function patch(id: string, changes: Partial<Application>) {
     setError("");
     try {
@@ -225,11 +369,8 @@ export function ApplicationTracker() {
       <section className="job-hero">
         <div>
           <div className="eyebrow">YOUR SEARCH, IN ONE PLACE</div>
-          <h1>
-            Make every application
-            <br />a little more <span>intentional.</span>
-          </h1>
-          <p>Keep the role, your evidence, the gaps, and your next move connected.</p>
+          <h1>{t("jobs.title")}</h1>
+          <p>Search remote opportunities with Match, Resume, and Skill Gap scores, or manage every active application.</p>
         </div>
         <button
           className="button button-primary"
@@ -237,7 +378,7 @@ export function ApplicationTracker() {
           aria-expanded={open}
           aria-controls="add-role-form"
         >
-          <Plus size={15} /> Add a role
+          <Plus size={15} /> {t("jobs.addRole")}
         </button>
       </section>
 
@@ -253,11 +394,68 @@ export function ApplicationTracker() {
           <div className="job-form-head">
             <div>
               <h2>Add a role you’re considering</h2>
-              <p>Paste the job description to see how your experience maps to this specific role.</p>
+              <p>Paste a public job link to auto-fill, or enter the role details below.</p>
             </div>
             <button type="button" onClick={() => setOpen(false)} className="plain-close">
               Close
             </button>
+          </div>
+          <div
+            style={{
+              background: "var(--glass-soft)",
+              border: "1px solid var(--border-accent)",
+              borderRadius: 10,
+              padding: 12,
+              marginBottom: 16,
+              display: "grid",
+              gap: 8,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--blue)" }}>
+              <Link2 size={14} /> Instant job URL import
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <input
+                type="url"
+                value={importUrl}
+                onChange={(e) => setImportUrl(e.target.value)}
+                placeholder="https://company.com/careers/product-engineer"
+                aria-label="Job posting link to auto-fill"
+                style={{
+                  flex: "1 1 260px",
+                  minWidth: 0,
+                  height: 38,
+                  border: "1px solid var(--input-border)",
+                  borderRadius: 7,
+                  padding: "0 10px",
+                  fontSize: 13,
+                  background: "var(--input-bg)",
+                  color: "var(--ink)",
+                }}
+              />
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => void importFromUrl()}
+                disabled={importing || !importUrl.trim()}
+                style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}
+              >
+                {importing ? (
+                  <>
+                    <LoaderCircle className="spin" size={14} /> Importing…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} /> Auto-fill role
+                  </>
+                )}
+              </button>
+            </div>
+            {importError && (
+              <small role="alert" style={{ color: "var(--rose)", fontSize: 12 }}>
+                {importError}
+              </small>
+            )}
           </div>
           <div className="job-form-grid">
             <Field label="Company" required value={form.company} onChange={(v) => setForm({ ...form, company: v })} placeholder="Company name" />
@@ -320,15 +518,22 @@ export function ApplicationTracker() {
       <section className="job-list-panel">
         <div className="job-list-heading">
           <div>
-            <h2>Your roles ({visible.length})</h2>
-            <p>Role fit is based on the profile and job description you provide.</p>
+            <h2>{viewMode === "discover" ? `${t("jobs.discover")} (${discoverJobs.length})` : `Your roles (${visible.length})`}</h2>
+            <p>
+              {viewMode === "discover"
+                ? "Live remote & curated roles scored against your skills, resume, and career goals."
+                : "Role fit is based on the profile and job description you provide."}
+            </p>
           </div>
           <div className="view-toggle" role="group" aria-label="Pipeline view mode">
+            <button type="button" className={viewMode === "discover" ? "active" : ""} onClick={() => setViewMode("discover")}>
+              <Globe size={14} /> {t("jobs.discover")}
+            </button>
             <button type="button" className={viewMode === "list" ? "active" : ""} onClick={() => setViewMode("list")}>
-              <List size={14} /> List
+              <List size={14} /> {t("jobs.pipeline")}
             </button>
             <button type="button" className={viewMode === "board" ? "active" : ""} onClick={() => setViewMode("board")}>
-              <Columns3 size={14} /> Board
+              <Columns3 size={14} /> {t("jobs.board")}
             </button>
           </div>
         </div>
@@ -339,22 +544,64 @@ export function ApplicationTracker() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search company, role, location, or next step…"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && viewMode === "discover") {
+                  e.preventDefault();
+                  void searchJobs(search, remoteOnly);
+                }
+              }}
+              placeholder={t("jobs.searchPlaceholder")}
             />
           </label>
-          <select aria-label="Filter roles by stage" value={stage} onChange={(e) => setStage(e.target.value)}>
-            <option value="all">All stages</option>
-            {stages.map((s) => (
-              <option key={s} value={s}>
-                {label[s]}
-              </option>
-            ))}
-          </select>
-          <select aria-label="Sort roles" value={sortBy} onChange={(e) => setSortBy(e.target.value as any)}>
-            <option value="priority">Sort: Priority score</option>
-            <option value="updated">Sort: Recently updated</option>
-            <option value="followup">Sort: Follow-up due</option>
-          </select>
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={toggleVoiceJobSearch}
+            aria-label="Voice job search"
+            style={{ minHeight: 38, padding: "0 12px", color: voiceListening ? "var(--rose)" : undefined }}
+          >
+            {voiceListening ? <MicOff size={14} /> : <Mic size={14} />}
+          </button>
+          {viewMode === "discover" ? (
+            <>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "var(--body)", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={remoteOnly}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setRemoteOnly(next);
+                    void searchJobs(search, next);
+                  }}
+                />
+                {t("jobs.remoteOnly")}
+              </label>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => void searchJobs(search, remoteOnly)}
+                style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}
+              >
+                Search
+              </button>
+            </>
+          ) : (
+            <>
+              <select aria-label="Filter roles by stage" value={stage} onChange={(e) => setStage(e.target.value)}>
+                <option value="all">All stages</option>
+                {stages.map((s) => (
+                  <option key={s} value={s}>
+                    {label[s]}
+                  </option>
+                ))}
+              </select>
+              <select aria-label="Sort roles" value={sortBy} onChange={(e) => setSortBy(e.target.value as any)}>
+                <option value="priority">Sort: Priority score</option>
+                <option value="updated">Sort: Recently updated</option>
+                <option value="followup">Sort: Follow-up due</option>
+              </select>
+            </>
+          )}
         </div>
 
         {notice && (
@@ -376,7 +623,83 @@ export function ApplicationTracker() {
           </div>
         )}
 
-        {loading ? (
+        {viewMode === "discover" ? (
+          discoverLoading ? (
+            <div className="job-empty" role="status">
+              <LoaderCircle className="spin" /> Searching matching roles…
+            </div>
+          ) : !discoverJobs.length ? (
+            <div className="job-empty">
+              <b>No jobs matched that query.</b>
+              <p>Try clearing filters or unchecking Remote only.</p>
+            </div>
+          ) : (
+            <div className="application-list">
+              {discoverJobs.map((job) => {
+                const alreadySaved =
+                  Boolean(savedJobKeys[job.id]) ||
+                  items.some((a) => a.company.toLowerCase() === job.company.toLowerCase() && a.role_title.toLowerCase() === job.title.toLowerCase());
+                return (
+                  <article className="application-card" key={job.id} style={{ padding: 16 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                      <div style={{ flex: "1 1 280px" }}>
+                        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "var(--ink)" }}>{job.title}</h3>
+                        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--muted)" }}>
+                          {job.company} · {job.location}
+                        </p>
+                      </div>
+                      <div style={{ display: "flex", gap: 16, alignItems: "center", fontVariantNumeric: "tabular-nums" }}>
+                        <div style={{ textAlign: "right" }}>
+                          <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>{t("jobs.matchScore")}</span>
+                          <b style={{ fontSize: 16, color: "var(--emerald)" }}>{job.matchScore}%</b>
+                        </div>
+                        <div style={{ textAlign: "right" }}>
+                          <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>{t("jobs.resumeMatch")}</span>
+                          <b style={{ fontSize: 16, color: "var(--blue)" }}>{job.resumeMatch}%</b>
+                        </div>
+                        <div style={{ textAlign: "right" }}>
+                          <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>{t("jobs.gapMatch")}</span>
+                          <b style={{ fontSize: 16, color: "var(--ink)" }}>{job.skillGapMatch}%</b>
+                        </div>
+                      </div>
+                    </div>
+                    <p style={{ margin: "10px 0 8px", fontSize: 13, color: "var(--body)", lineHeight: 1.55 }}>{job.description}</p>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", fontSize: 12, color: "var(--muted)" }}>
+                      <span>
+                        <strong>Skills:</strong> {job.tags.slice(0, 5).join(", ")}
+                        {job.missingSkills.length > 0 && ` · Gap: ${job.missingSkills.slice(0, 2).join(", ")}`}
+                      </span>
+                      <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                        <a href={job.url} target="_blank" rel="noreferrer" className="quiet-link" style={{ fontSize: 12 }}>
+                          Apply / Details <ExternalLink size={12} />
+                        </a>
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          style={{ minHeight: 34, padding: "0 12px", fontSize: 12 }}
+                          disabled={alreadySaved || savingJobId === job.id}
+                          onClick={() => void saveDiscoveredJob(job)}
+                        >
+                          {alreadySaved ? (
+                            <>
+                              <Check size={13} /> {t("jobs.saved")}
+                            </>
+                          ) : savingJobId === job.id ? (
+                            "Saving…"
+                          ) : (
+                            <>
+                              <Bookmark size={13} /> {t("jobs.saveJob")}
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )
+        ) : loading ? (
           <div className="job-empty" role="status">
             <LoaderCircle className="spin" /> Loading your roles…
           </div>
@@ -386,11 +709,16 @@ export function ApplicationTracker() {
               <BriefcaseBusiness size={18} />
             </div>
             <b>{items.length ? "No roles match your current search or stage filter." : "Your next opportunity starts with one role."}</b>
-            <p>Add a role you’re considering. Nova can compare its requirements with experience you’ve actually shared.</p>
+            <p>Add a role you’re considering or explore Remote Jobs to save matched opportunities in one click.</p>
             {!items.length && (
-              <button className="button button-primary" onClick={() => setOpen(true)}>
-                <Plus size={14} /> Add your first role
-              </button>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+                <button className="button button-primary" onClick={() => setViewMode("discover")}>
+                  <Globe size={14} /> {t("jobs.discover")}
+                </button>
+                <button className="button button-secondary" onClick={() => setOpen(true)}>
+                  <Plus size={14} /> Add role manually
+                </button>
+              </div>
             )}
           </div>
         ) : viewMode === "board" ? (
@@ -443,7 +771,7 @@ export function ApplicationTracker() {
                       );
                     })
                   ) : (
-                    <small style={{ color: "#64748b", padding: "6px 0" }}>No roles here</small>
+                    <small style={{ color: "var(--muted)", padding: "6px 0" }}>No roles here</small>
                   )}
                 </div>
               );
@@ -739,6 +1067,13 @@ function Draft({
 }
 
 function FitReport({ report }: { report: any }) {
+  const reqs = Array.isArray(report.requirements) ? report.requirements : [];
+  const gapSummary = reqs
+    .filter((x: any) => x?.gap && x?.requirement)
+    .map((x: any) => String(x.requirement))
+    .slice(0, 3)
+    .join(", ");
+
   return (
     <section className="fit-report">
       <div className="fit-report-title">
@@ -748,7 +1083,7 @@ function FitReport({ report }: { report: any }) {
         </div>
         <p>{report.summary}</p>
       </div>
-      {(Array.isArray(report.requirements) ? report.requirements : []).map((x: any, i: number) => (
+      {reqs.map((x: any, i: number) => (
         <div className="evidence-row" key={i}>
           <b>{x.requirement}</b>
           <span className="evidence-importance">{x.importance}</span>
@@ -756,14 +1091,25 @@ function FitReport({ report }: { report: any }) {
           {x.gap && <small>Gap to address: {x.gap}</small>}
         </div>
       ))}
-      {Array.isArray(report.nextActions) && report.nextActions.length > 0 && (
+      {(Array.isArray(report.nextActions) && report.nextActions.length > 0 || gapSummary) && (
         <div className="fit-next">
-          <b>What to do next</b>
-          <ul>
-            {report.nextActions.map((x: string, i: number) => (
-              <li key={i}>{x}</li>
-            ))}
-          </ul>
+          {Array.isArray(report.nextActions) && report.nextActions.length > 0 && (
+            <>
+              <b>What to do next</b>
+              <ul>
+                {report.nextActions.map((x: string, i: number) => (
+                  <li key={i}>{x}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {gapSummary && (
+            <div style={{ marginTop: 10 }}>
+              <Link href={`/roadmap?gap=${encodeURIComponent(gapSummary)}`} className="quiet-link">
+                Build a plan for these gaps <ArrowRight size={13} />
+              </Link>
+            </div>
+          )}
         </div>
       )}
       {Array.isArray(report.interviewThemes) && report.interviewThemes.length > 0 && (

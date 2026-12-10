@@ -55,7 +55,8 @@ with expected(table_name, column_name) as (
     ('product_feedback', 'category'),
     ('product_feedback', 'message'),
     ('product_feedback', 'route'),
-    ('product_feedback', 'created_at')
+    ('product_feedback', 'created_at'),
+    ('career_memories', 'pinned')
 )
 select e.table_name, e.column_name as missing_column
 from expected e

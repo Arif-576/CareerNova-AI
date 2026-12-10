@@ -2,20 +2,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   BarChart3,
   BookOpen,
   BriefcaseBusiness,
   ChevronDown,
-  Compass,
   FileText,
   HeartPulse,
   LayoutDashboard,
   Map,
   Mic2,
-  Settings,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Trophy,
@@ -23,47 +22,71 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useLanguage } from "@/components/language-provider";
+import { NovaAvatar } from "@/components/nova-avatar";
+import type { TranslationKey } from "@/lib/i18n";
 
-const primaryLinks = [
-  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { href: "/applications", label: "Job search", icon: BriefcaseBusiness },
-  { href: "/insights", label: "Search analytics", icon: BarChart3 },
-  { href: "/interview-intelligence", label: "Interview intelligence", icon: Mic2 },
-  { href: "/network", label: "Network CRM", icon: Users },
-  { href: "/outcomes", label: "Offers & outcomes", icon: Trophy },
+const ADV_STORAGE_KEY = "careernova_show_advanced";
+
+const primaryLinks: { href: string; labelKey: TranslationKey; icon: LucideIcon; matchPaths?: string[] }[] = [
+  { href: "/dashboard", labelKey: "nav.overview", icon: LayoutDashboard },
+  { href: "/applications", labelKey: "nav.jobs", icon: BriefcaseBusiness },
+  { href: "/career", labelKey: "nav.explorer", icon: Sparkles, matchPaths: ["/career", "/roadmap"] },
+  { href: "/learning", labelKey: "nav.learning", icon: BookOpen },
+  { href: "/interview", labelKey: "nav.interview", icon: Mic2, matchPaths: ["/interview", "/resume"] },
 ];
 
-const toolLinks = [
-  { href: "/career-os", label: "Career memory", icon: HeartPulse },
-  { href: "/career", label: "Career explorer", icon: Compass },
-  { href: "/roadmap", label: "My roadmap", icon: Map },
-  { href: "/resume", label: "Resume studio", icon: FileText },
-  { href: "/interview", label: "Interview simulator", icon: Mic2 },
-  { href: "/goals", label: "Goals & progress", icon: Target },
-  { href: "/learning", label: "Learning library", icon: BookOpen },
+const advancedLinks: { href: string; labelKey: TranslationKey; icon: LucideIcon }[] = [
+  { href: "/resume", labelKey: "nav.resume", icon: FileText },
+  { href: "/roadmap", labelKey: "nav.roadmap", icon: Map },
+  { href: "/career-os", labelKey: "nav.memory", icon: HeartPulse },
+  { href: "/network", labelKey: "nav.network", icon: Users },
+  { href: "/outcomes", labelKey: "nav.outcomes", icon: Trophy },
+  { href: "/insights", labelKey: "nav.analytics", icon: BarChart3 },
+  { href: "/interview-intelligence", labelKey: "nav.interviewIntel", icon: Mic2 },
+  { href: "/goals", labelKey: "nav.goals", icon: Target },
 ];
 
-type NavItem = { href: string; label: string; icon: LucideIcon };
+type NavItem = { href: string; labelKey: TranslationKey; icon: LucideIcon; matchPaths?: string[] };
 
-function NavLink({ item, path, onNavigate }: { item: NavItem; path: string; onNavigate: () => void }) {
+function NavLink({ item, label, path, onNavigate }: { item: NavItem; label: string; path: string; onNavigate: () => void }) {
+  const isActive = item.matchPaths ? item.matchPaths.includes(path) : path === item.href;
   return (
     <Link
       onClick={onNavigate}
       href={item.href}
-      className={`side-link ${path === item.href ? "active" : ""}`}
-      aria-current={path === item.href ? "page" : undefined}
+      className={`side-link ${isActive ? "active" : ""}`}
+      aria-current={isActive ? "page" : undefined}
     >
       <item.icon size={17} />
-      {item.label}
+      {label}
     </Link>
   );
 }
 
 export function Sidebar({ open: controlledOpen, onClose }: { open?: boolean; onClose?: () => void }) {
   const path = usePathname();
+  const { t } = useLanguage();
   const [internalOpen, setInternalOpen] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const open = controlledOpen ?? internalOpen;
-  const moreActive = toolLinks.some((item) => path === item.href);
+  const onAdvancedRoute = advancedLinks.some((item) => path === item.href);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(ADV_STORAGE_KEY) === "1") {
+        setShowAdvanced(true);
+      }
+    } catch {}
+  }, []);
+
+  function toggleAdvanced() {
+    const next = !showAdvanced;
+    setShowAdvanced(next);
+    try {
+      localStorage.setItem(ADV_STORAGE_KEY, next ? "1" : "0");
+    } catch {}
+  }
 
   function close() {
     if (onClose) onClose();
@@ -81,53 +104,56 @@ export function Sidebar({ open: controlledOpen, onClose }: { open?: boolean; onC
           <X size={16} />
         </button>
 
-        <div className="side-workspace">
-          <div className="workspace-avatar">C</div>
-          <div>
-            <b>Your workspace</b>
-            <small>Private workspace</small>
-          </div>
-        </div>
-
-        <div className="side-caption">WORKSPACE</div>
+        <div className="side-caption">YOUR WORKSPACE</div>
         <nav aria-label="Main navigation">
           {primaryLinks.map((item) => (
-            <NavLink key={item.href} item={item} path={path} onNavigate={close} />
+            <NavLink key={item.href} item={item} label={t(item.labelKey)} path={path} onNavigate={close} />
           ))}
-          <details className="side-tools" open={moreActive || undefined}>
-            <summary>
-              Career tools <ChevronDown size={14} />
-            </summary>
-            <div>
-              {toolLinks.map((item) => (
-                <NavLink key={item.href} item={item} path={path} onNavigate={close} />
-              ))}
-            </div>
-          </details>
+
+          {(showAdvanced || onAdvancedRoute) && (
+            <details className="side-tools" open={onAdvancedRoute || undefined}>
+              <summary>
+                {t("nav.careerTools")} <ChevronDown size={14} />
+              </summary>
+              <div>
+                {advancedLinks.map((item) => (
+                  <NavLink key={item.href} item={item} label={t(item.labelKey)} path={path} onNavigate={close} />
+                ))}
+              </div>
+            </details>
+          )}
         </nav>
 
         <div className="side-bottom">
+          <button
+            type="button"
+            onClick={toggleAdvanced}
+            className="side-adv-toggle"
+            aria-expanded={showAdvanced || onAdvancedRoute}
+          >
+            <SlidersHorizontal size={13} />
+            {showAdvanced ? "Hide advanced tools" : "Show advanced tools"}
+          </button>
+
           <div className="nova-card">
             <div className="nova-spark">
-              <Sparkles size={14} />
+              <NovaAvatar size={26} />
+              <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".6px" }}>NOVA AI</span>
             </div>
-            <b>One useful step at a time.</b>
-            <p>Your next job-search action is ready when you are.</p>
-            <Link href="/dashboard" onClick={close}>
-              See today’s plan <span>→</span>
+            <b>{t("nav.novaCardTitle")}</b>
+            <p>{t("nav.novaCardBody")}</p>
+            <Link href="/career" onClick={close}>
+              {t("dash.exploreCareer")} <span>→</span>
             </Link>
           </div>
-          <Link onClick={close} className={`side-link ${path === "/profile" ? "active" : ""}`} href="/profile">
-            <Settings size={16} />
-            Settings
-          </Link>
-          <Link onClick={close} href="/profile" className="side-user">
+
+          <Link onClick={close} href="/profile" className={`side-user ${path === "/profile" ? "active" : ""}`}>
             <div className="user-avatar">
               <UserRound size={15} />
             </div>
             <div>
-              <b>Profile & preferences</b>
-              <small>Manage your details</small>
+              <b>{t("nav.profilePrefs")}</b>
+              <small>{t("nav.manageDetails")}</small>
             </div>
           </Link>
         </div>

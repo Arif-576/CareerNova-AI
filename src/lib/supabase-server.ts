@@ -5,7 +5,8 @@ import path from "node:path";
 type Row = Record<string, unknown>;
 
 type FilterSpec =
-  | { type: "eq" | "neq" | "gte" | "lt"; col: string; val: unknown }
+  | { type: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "is" | "ilike"; col: string; val: unknown }
+  | { type: "in"; col: string; vals: unknown[] }
   | { type: "not"; col: string; op: string; val: unknown };
 
 type OrderSpec = { col: string; ascending: boolean; nullsFirst?: boolean };
@@ -152,7 +153,7 @@ function isInfraOrConfigError(err: unknown): boolean {
 function applyDefaults(table: string, row: Row): Row {
   const now = new Date().toISOString();
   const base: Row = { ...row };
-  if (table !== "profiles" && table !== "referral_codes" && !base.id) {
+  if (table !== "profiles" && table !== "referral_codes" && table !== "user_preferences" && !base.id) {
     base.id = crypto.randomUUID();
   }
   if (!base.created_at) base.created_at = now;
@@ -298,10 +299,21 @@ function matchesFilters(row: Row, filters: FilterSpec[]): boolean {
       if (cell !== f.val) return false;
     } else if (f.type === "neq") {
       if (cell === f.val) return false;
+    } else if (f.type === "gt") {
+      if (cell === null || cell === undefined || String(cell) <= String(f.val)) return false;
     } else if (f.type === "gte") {
       if (cell === null || cell === undefined || String(cell) < String(f.val)) return false;
     } else if (f.type === "lt") {
       if (cell === null || cell === undefined || String(cell) >= String(f.val)) return false;
+    } else if (f.type === "lte") {
+      if (cell === null || cell === undefined || String(cell) > String(f.val)) return false;
+    } else if (f.type === "is") {
+      if ((cell ?? null) !== (f.val ?? null)) return false;
+    } else if (f.type === "ilike") {
+      const pattern = String(f.val ?? "").replace(/^%+|%+$/g, "").toLowerCase();
+      if (!String(cell ?? "").toLowerCase().includes(pattern)) return false;
+    } else if (f.type === "in") {
+      if (!f.vals.map(String).includes(String(cell ?? ""))) return false;
     } else if (f.type === "not" && f.op === "in") {
       const excluded = parseInList(f.val);
       if (excluded.includes(String(cell ?? ""))) return false;
@@ -617,6 +629,12 @@ class ResilientQueryBuilder implements PromiseLike<QueryResult> {
     return this;
   }
 
+  gt(col: string, val: unknown) {
+    this.q.filters.push({ type: "gt", col, val });
+    this.q.calls.push({ method: "gt", args: [col, val] });
+    return this;
+  }
+
   gte(col: string, val: unknown) {
     this.q.filters.push({ type: "gte", col, val });
     this.q.calls.push({ method: "gte", args: [col, val] });
@@ -626,6 +644,30 @@ class ResilientQueryBuilder implements PromiseLike<QueryResult> {
   lt(col: string, val: unknown) {
     this.q.filters.push({ type: "lt", col, val });
     this.q.calls.push({ method: "lt", args: [col, val] });
+    return this;
+  }
+
+  lte(col: string, val: unknown) {
+    this.q.filters.push({ type: "lte", col, val });
+    this.q.calls.push({ method: "lte", args: [col, val] });
+    return this;
+  }
+
+  is(col: string, val: unknown) {
+    this.q.filters.push({ type: "is", col, val });
+    this.q.calls.push({ method: "is", args: [col, val] });
+    return this;
+  }
+
+  ilike(col: string, val: string) {
+    this.q.filters.push({ type: "ilike", col, val });
+    this.q.calls.push({ method: "ilike", args: [col, val] });
+    return this;
+  }
+
+  in(col: string, vals: unknown[]) {
+    this.q.filters.push({ type: "in", col, vals: Array.isArray(vals) ? vals : [] });
+    this.q.calls.push({ method: "in", args: [col, vals] });
     return this;
   }
 

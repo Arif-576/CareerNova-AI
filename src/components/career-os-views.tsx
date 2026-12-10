@@ -15,6 +15,7 @@ import {
   Pin,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Users,
 } from "lucide-react";
@@ -1022,9 +1023,59 @@ export function InterviewIntelligenceView() {
   );
 }
 
+type NegotiationPlaybook = {
+  strategySummary: string;
+  recommendedAsk: string;
+  leveragePoints: string[];
+  emailDraft: string;
+  objectionResponses: { objection: string; reply: string }[];
+};
+
 export function OfferOutcomeView() {
   const { data, error, loading, save, refresh } = useCareerOS();
   const [notice, setNotice] = useState("");
+  const [openOfferId, setOpenOfferId] = useState<string | null>(null);
+  const [negPriority, setNegPriority] = useState<"base" | "equity" | "signing" | "scope">("base");
+  const [competingContext, setCompetingContext] = useState("");
+  const [negBusyId, setNegBusyId] = useState<string | null>(null);
+  const [negError, setNegError] = useState("");
+  const [playbooks, setPlaybooks] = useState<Record<string, NegotiationPlaybook>>({});
+  const [copiedId, setCopiedId] = useState("");
+
+  async function generatePlaybook(offerId: string) {
+    setNegBusyId(offerId);
+    setNegError("");
+    try {
+      const r = await fetch("/api/career-os/negotiate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offerId,
+          priority: negPriority,
+          competingContext: competingContext.trim() || undefined,
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw Error(d.error || "Could not build negotiation script.");
+      if (d.playbook) {
+        setPlaybooks((prev) => ({ ...prev, [offerId]: d.playbook }));
+      }
+    } catch (e) {
+      setNegError(e instanceof Error ? e.message : "Could not generate negotiation script.");
+    } finally {
+      setNegBusyId(null);
+    }
+  }
+
+  async function copyDraft(offerId: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(offerId);
+      setTimeout(() => setCopiedId(""), 2000);
+    } catch {
+      setNotice("Could not copy automatically. Select the draft text to copy.");
+    }
+  }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -1159,58 +1210,231 @@ export function OfferOutcomeView() {
                 </div>
               </div>
               {data.offers.length ? (
-                data.offers.map((o) => (
-                  <article className="offer-record" key={o.id}>
-                    <div>
-                      <span className={`referral-state state-${o.status}`}>{o.status}</span>
-                      <label className="offer-status">
-                        Update
-                        <select
-                          value={o.status}
-                          onChange={(e) => {
-                            void save({ action: "offer.update", id: o.id, status: e.target.value }).catch((x) =>
-                              setNotice(x.message),
-                            );
+                data.offers.map((o) => {
+                  const annualCash = (o.base_salary || 0) + (o.bonus || 0);
+                  const isNegOpen = openOfferId === o.id;
+                  const playbook = playbooks[o.id];
+                  return (
+                    <article className="offer-record" key={o.id}>
+                      <div>
+                        <span className={`referral-state state-${o.status}`}>{o.status}</span>
+                        <label className="offer-status">
+                          Update
+                          <select
+                            value={o.status}
+                            onChange={(e) => {
+                              void save({ action: "offer.update", id: o.id, status: e.target.value }).catch((x) =>
+                                setNotice(x.message),
+                              );
+                            }}
+                          >
+                            {["considering", "negotiating", "accepted", "declined", "expired"].map((s) => (
+                              <option key={s}>{s}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <h3>{o.role_title}</h3>
+                        <p>
+                          {o.company}
+                          {o.location ? ` · ${o.location}` : ""}
+                        </p>
+                      </div>
+                      <div className="offer-terms">
+                        {o.base_salary != null && (
+                          <b>
+                            {new Intl.NumberFormat(undefined, {
+                              style: "currency",
+                              currency: o.currency || "USD",
+                              maximumFractionDigits: 0,
+                            }).format(o.base_salary)}
+                            <small> base</small>
+                          </b>
+                        )}
+                        {o.bonus != null && (
+                          <span>
+                            Bonus{" "}
+                            {new Intl.NumberFormat(undefined, {
+                              style: "currency",
+                              currency: o.currency || "USD",
+                              maximumFractionDigits: 0,
+                            }).format(o.bonus)}
+                          </span>
+                        )}
+                        {annualCash > 0 && o.bonus != null && (
+                          <span style={{ fontWeight: 600, color: "var(--ink)" }}>
+                            Annual cash:{" "}
+                            {new Intl.NumberFormat(undefined, {
+                              style: "currency",
+                              currency: o.currency || "USD",
+                              maximumFractionDigits: 0,
+                            }).format(annualCash)}
+                          </span>
+                        )}
+                        {o.equity && <span>{o.equity}</span>}
+                        {o.deadline && <span>Decision by {o.deadline}</span>}
+                      </div>
+                      {o.notes && <p className="contact-notes">{o.notes}</p>}
+
+                      <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="plain-close"
+                          onClick={() => {
+                            setOpenOfferId(isNegOpen ? null : o.id);
+                            setNegError("");
                           }}
                         >
-                          {["considering", "negotiating", "accepted", "declined", "expired"].map((s) => (
-                            <option key={s}>{s}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <h3>{o.role_title}</h3>
-                      <p>
-                        {o.company}
-                        {o.location ? ` · ${o.location}` : ""}
-                      </p>
-                    </div>
-                    <div className="offer-terms">
-                      {o.base_salary != null && (
-                        <b>
-                          {new Intl.NumberFormat(undefined, {
-                            style: "currency",
-                            currency: o.currency || "USD",
-                            maximumFractionDigits: 0,
-                          }).format(o.base_salary)}
-                          <small> base</small>
-                        </b>
+                          <Sparkles size={13} style={{ verticalAlign: "middle", marginRight: 5, color: "var(--blue)" }} />
+                          {isNegOpen ? "Hide negotiation copilot" : "Negotiation copilot"}
+                        </button>
+                      </div>
+
+                      {isNegOpen && (
+                        <div className="outreach-box" style={{ gridColumn: "1 / -1" }}>
+                          <div className="outreach-box-head" style={{ flexWrap: "wrap" }}>
+                            <span>Negotiation strategy & counter-offer script</span>
+                            <div className="memory-filter-tabs" style={{ marginBottom: 0 }}>
+                              {(
+                                [
+                                  ["base", "Base salary"],
+                                  ["equity", "Equity"],
+                                  ["signing", "Sign-on bonus"],
+                                  ["scope", "Role scope"],
+                                ] as const
+                              ).map(([key, text]) => (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  className={negPriority === key ? "active" : ""}
+                                  onClick={() => setNegPriority(key)}
+                                >
+                                  {text}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                            <input
+                              value={competingContext}
+                              onChange={(e) => setCompetingContext(e.target.value)}
+                              placeholder="Optional context (e.g., final round at another team, relocation cost…)"
+                              aria-label="Competing offer or negotiation context"
+                              style={{
+                                flex: "1 1 220px",
+                                minWidth: 0,
+                                height: 34,
+                                border: "1px solid var(--input-border)",
+                                borderRadius: 7,
+                                padding: "0 10px",
+                                fontSize: 12,
+                                background: "var(--input-bg)",
+                                color: "var(--ink)",
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="button button-primary"
+                              style={{ minHeight: 34, padding: "0 12px", fontSize: 12 }}
+                              disabled={negBusyId === o.id}
+                              onClick={() => void generatePlaybook(o.id)}
+                            >
+                              {negBusyId === o.id ? (
+                                <>
+                                  <LoaderCircle className="spin" size={13} /> Drafting…
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles size={13} /> {playbook ? "Refresh playbook" : "Build counter-offer"}
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {negError && (
+                            <p className="form-error" role="alert" style={{ marginBottom: 8 }}>
+                              {negError}
+                            </p>
+                          )}
+
+                          {playbook && (
+                            <div style={{ display: "grid", gap: 10, borderTop: "1px solid var(--border-glass)", paddingTop: 10 }}>
+                              <div>
+                                <b style={{ fontSize: 12, color: "var(--ink)", display: "block" }}>Recommended ask</b>
+                                <p style={{ margin: "3px 0 0", fontSize: 13, color: "var(--blue)", fontWeight: 600 }}>
+                                  {playbook.recommendedAsk}
+                                </p>
+                                <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--body)" }}>{playbook.strategySummary}</p>
+                              </div>
+
+                              {playbook.leveragePoints?.length > 0 && (
+                                <div>
+                                  <b style={{ fontSize: 12, color: "var(--ink)", display: "block", marginBottom: 4 }}>
+                                    Your leverage proof
+                                  </b>
+                                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "var(--body)", display: "grid", gap: 3 }}>
+                                    {playbook.leveragePoints.map((pt, idx) => (
+                                      <li key={idx}>{pt}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+
+                              <div>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                                  <b style={{ fontSize: 12, color: "var(--ink)" }}>Email draft</b>
+                                  <button
+                                    type="button"
+                                    className="plain-close"
+                                    onClick={() => void copyDraft(o.id, playbook.emailDraft)}
+                                  >
+                                    <Copy size={12} style={{ verticalAlign: "middle", marginRight: 4 }} />
+                                    {copiedId === o.id ? "Copied" : "Copy email"}
+                                  </button>
+                                </div>
+                                <pre
+                                  style={{
+                                    background: "var(--input-bg)",
+                                    border: "1px solid var(--border-glass)",
+                                    borderRadius: 7,
+                                    padding: 10,
+                                  }}
+                                >
+                                  {playbook.emailDraft}
+                                </pre>
+                              </div>
+
+                              {playbook.objectionResponses?.length > 0 && (
+                                <div>
+                                  <b style={{ fontSize: 12, color: "var(--ink)", display: "block", marginBottom: 4 }}>
+                                    If they push back
+                                  </b>
+                                  <div style={{ display: "grid", gap: 6 }}>
+                                    {playbook.objectionResponses.map((obj, idx) => (
+                                      <div
+                                        key={idx}
+                                        style={{
+                                          background: "var(--input-bg)",
+                                          border: "1px solid var(--border-glass)",
+                                          borderRadius: 7,
+                                          padding: 8,
+                                          fontSize: 12,
+                                        }}
+                                      >
+                                        <b style={{ color: "var(--ink)", display: "block" }}>“{obj.objection}”</b>
+                                        <span style={{ color: "var(--body)", display: "block", marginTop: 3 }}>{obj.reply}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       )}
-                      {o.bonus != null && (
-                        <span>
-                          Bonus{" "}
-                          {new Intl.NumberFormat(undefined, {
-                            style: "currency",
-                            currency: o.currency || "USD",
-                            maximumFractionDigits: 0,
-                          }).format(o.bonus)}
-                        </span>
-                      )}
-                      {o.equity && <span>{o.equity}</span>}
-                      {o.deadline && <span>Decision by {o.deadline}</span>}
-                    </div>
-                    {o.notes && <p className="contact-notes">{o.notes}</p>}
-                  </article>
-                ))
+                    </article>
+                  );
+                })
               ) : (
                 <div className="empty-panel compact">
                   <p>Log the terms when an offer arrives so decisions can be compared calmly and consistently.</p>

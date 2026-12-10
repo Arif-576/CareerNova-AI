@@ -246,11 +246,11 @@ export function SearchInsights() {
               </defs>
               {[0.25, 0.5, 0.75, 1].map((frac) => {
                 const y = 14 + (150 - 28) * frac;
-                return <line key={frac} x1="10" y1={y} x2="510" y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />;
+                return <line key={frac} x1="10" y1={y} x2="510" y2={y} stroke="var(--border-glass)" strokeDasharray="3 3" />;
               })}
               {chartModel.area && <path d={chartModel.area} fill="url(#activityArea)" />}
               {chartModel.line && (
-                <path d={chartModel.line} fill="none" stroke="#2563eb" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                <path d={chartModel.line} fill="none" stroke="var(--blue)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
               )}
               {chartModel.coords.map((pt, i) => (
                 <g key={pt.date} onMouseEnter={() => setHoverIdx(i)}>
@@ -259,8 +259,8 @@ export function SearchInsights() {
                     cx={pt.x}
                     cy={pt.y}
                     r={hoverIdx === i ? 5 : pt.count > 0 ? 3 : 0}
-                    fill={hoverIdx === i ? "#1d4ed8" : "#2563eb"}
-                    stroke="#fff"
+                    fill={hoverIdx === i ? "var(--purple)" : "var(--blue)"}
+                    stroke="var(--ring-center)"
                     strokeWidth="1.5"
                   />
                 </g>
