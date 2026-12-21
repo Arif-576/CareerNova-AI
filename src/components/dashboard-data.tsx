@@ -174,11 +174,42 @@ export function DashboardData() {
   const skillTree = brief?.skillTree || synthesis?.skillTree;
   const overallScore = position?.careerScore ?? careerScoreMetric?.score ?? 0;
 
-  const primaryActionTitle = brief?.nextAction || recommendations[0]?.nextAction || `Start ${topCourse?.title || topSkill}`;
-  const timeNeededLine = brief?.timeRequired || synthesis?.timeRequired || topCourse?.duration || "Week 1 · 4–6 hours";
-  const whyLine = recommendations[0]?.why || `Closes your #1 gap (${topSkill}) for ${position?.targetRole || "your target role"}.`;
+  const primaryBundle =
+    synthesis?.skillBundles?.[0] ||
+    (topCourse
+      ? {
+          skill: topSkill,
+          bestVideo: {
+            title: topCourse.videoTitle,
+            url: topCourse.videoUrl,
+            provider: topCourse.provider,
+            duration: topCourse.duration.split("·")[0]?.trim() || topCourse.duration,
+            difficulty: topCourse.difficulty,
+            thumbnailKey: topCourse.thumbnailKey || "software",
+            path: topCourse.path,
+          },
+          bestCourse: {
+            title: topCourse.title,
+            provider: topCourse.provider,
+            url: topCourse.url,
+            duration: topCourse.duration,
+            difficulty: topCourse.difficulty,
+          },
+          bestProject: topCourse.recommendedProject,
+          estimatedTime: topCourse.duration,
+          hiringImpact: `+18% match across ${position?.targetRole || "target"} openings`,
+          href: `/learning?q=${encodeURIComponent(topSkill)}`,
+        }
+      : null);
+
+  const primaryActionTitle =
+    topCourse ? `Unlock ${topSkill}: ${topCourse.title}` : brief?.nextAction || `Unlock ${topSkill}`;
+  const timeNeededLine = topCourse?.duration.split("·")[0]?.trim() || brief?.timeRequired || "4 hrs · Week 1";
   const impactLine =
-    brief?.expectedHiringImpact || recommendations[0]?.hiringImpact || `Raises match score toward 85%+ for ${topJob?.title || "target roles"}.`;
+    primaryBundle?.hiringImpact ||
+    `Raises match score toward 85%+ for ${topJob?.title || position?.targetRole || "target roles"}`;
+  const whyLine =
+    recommendations[0]?.why || `Closes your #1 gap (${topSkill}) for ${position?.targetRole || "your target role"}.`;
 
   return (
     <div className="page-wrap">
@@ -194,27 +225,27 @@ export function DashboardData() {
         </div>
       </header>
 
-      {/* 1. 3-Second Visual Hero: 🎯 Next Action / ⏱ Time Needed / 📈 Hiring Impact */}
+      {/* 1. 3-Second Visual Hero: 🎯 Next Mission / ⏱ Time Needed / 📈 Hiring Impact / ▶ Start Now */}
       <section className="command-hero" aria-label="AI Career Command Center">
         <div className="command-hero-grid">
           <div>
             <div className="command-mentor-row">
-              <NovaAvatar size={48} alt="Nova AI Career Mentor" />
+              <NovaAvatar size={46} alt="Nova AI Career Mentor" />
               <div>
                 <div className="eyebrow">
                   <Sparkles size={12} /> {t("dash.welcomeBack").toUpperCase()}, {name.toUpperCase()}
                 </div>
-                <h1>{position?.targetRole || "Your AI Career Journey"}</h1>
+                <h1>{position?.targetRole || "Your AI Career Game"}</h1>
               </div>
             </div>
 
             <div className="command-brief-box">
               <div className="ai-compact-lines">
                 <p>
-                  <strong>🎯 Next Action:</strong> {primaryActionTitle}
+                  <strong>🎯 Next Mission:</strong> {primaryActionTitle}
                 </p>
                 <p>
-                  <strong>💡 Why it matters:</strong> {whyLine}
+                  <strong>⏱ Time Needed:</strong> {timeNeededLine}
                 </p>
                 <p>
                   <strong>📈 Hiring Impact:</strong> {impactLine}
@@ -222,8 +253,12 @@ export function DashboardData() {
               </div>
 
               <div className="ai-action-row">
-                <Link className="button button-primary" href={brief?.href || `/learning?q=${encodeURIComponent(topSkill)}`} style={{ minHeight: 40, padding: "0 16px", fontSize: 13 }}>
-                  <Sparkles size={14} /> Start now <ArrowRight size={14} />
+                <Link
+                  className="button button-primary"
+                  href={brief?.href || `/learning?q=${encodeURIComponent(topSkill)}`}
+                  style={{ minHeight: 40, padding: "0 16px", fontSize: 13 }}
+                >
+                  ▶ Start Now
                 </Link>
                 <button
                   type="button"
@@ -233,11 +268,11 @@ export function DashboardData() {
                 >
                   {showMoreBrief ? (
                     <>
-                      Show less <ChevronUp size={14} />
+                      Show Less <ChevronUp size={14} />
                     </>
                   ) : (
                     <>
-                      Show more <ChevronDown size={14} />
+                      Show More <ChevronDown size={14} />
                     </>
                   )}
                 </button>
@@ -246,14 +281,13 @@ export function DashboardData() {
               {showMoreBrief && (
                 <div className="ai-expanded-box">
                   <div className="ai-expanded-meta">
-                    <span>⏱ Time: {timeNeededLine}</span>
-                    {(brief?.confidenceLevel || synthesis?.confidenceLevel) && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>Confidence: {brief?.confidenceLevel || synthesis?.confidenceLevel}</span>
-                      </>
-                    )}
+                    <span>Why: {whyLine}</span>
                   </div>
+                  {(brief?.confidenceLevel || synthesis?.confidenceLevel) && (
+                    <div className="ai-expanded-meta">
+                      <span>Confidence: {brief?.confidenceLevel || synthesis?.confidenceLevel}</span>
+                    </div>
+                  )}
                   {analysisSteps.length > 0 && (
                     <ul className="mentor-steps-list">
                       {analysisSteps.map((step) => (
@@ -325,7 +359,7 @@ export function DashboardData() {
         </div>
       </section>
 
-      {/* 2. Game-Style Career Journey Map: 🏠 Village -> ⚔️ Forest -> 🔥 Mountain -> 🚀 City -> 👑 Kingdom */}
+      {/* 2. Career Progression Game Map: 🏠 Beginner Camp -> ⚔️ Skill Forest -> 🚀 Project Launch Pad -> 💼 Interview Arena -> 👑 Dream Job Kingdom */}
       {gamification && (
         <LevelProgressionMap
           xp={gamification.xp}
@@ -335,53 +369,57 @@ export function DashboardData() {
           levelProgressPct={gamification.levelProgressPct}
           streakDays={gamification.streakDays}
           weeklyChallenge={gamification.weeklyChallenge}
+          quests={gamification.quests}
+          rewards={gamification.rewards}
           levels={gamification.levels}
           badges={gamification.badges}
         />
       )}
 
-      {/* 3. Visual Split: Recommended Video Course Card (Embedded Player) + Visual Skill Tree */}
+      {/* 3. Visual Split: Auto-Bundled Top Skill Pack (Video + Course + Project + Time + Impact) + Interactive Skill Tree */}
       <div className="command-visual-grid">
-        {topCourse && (
-          <section className="panel visual-course-panel" aria-label="Recommended course ready for you">
+        {primaryBundle && (
+          <section className="panel visual-course-panel" aria-label="Auto-bundled skill recommendation">
             <div className="panel-heading">
               <div>
-                <h2>Recommended For You Now</h2>
-                <p>No search needed — click play to watch inline for {topSkill}</p>
+                <h2>Recommended For {topSkill}</h2>
+                <p>Video · Course · Project · Time · Hiring Impact</p>
               </div>
               <Link className="quiet-link" href="/learning">
                 All paths <ArrowRight size={13} />
               </Link>
             </div>
-
             <div className="visual-course-body">
               <CourseThumbnailVideo
-                title={topCourse.title}
-                videoTitle={topCourse.videoTitle}
-                videoUrl={topCourse.videoUrl}
-                duration={topCourse.duration}
-                difficulty={topCourse.difficulty}
-                provider={topCourse.provider}
-                path={topCourse.path}
-                thumbnailKey={topCourse.thumbnailKey}
+                title={primaryBundle.bestCourse.title}
+                videoTitle={primaryBundle.bestVideo.title}
+                videoUrl={primaryBundle.bestVideo.url}
+                duration={primaryBundle.bestVideo.duration}
+                difficulty={primaryBundle.bestVideo.difficulty}
+                provider={primaryBundle.bestVideo.provider}
+                path={primaryBundle.bestVideo.path}
+                thumbnailKey={primaryBundle.bestVideo.thumbnailKey}
                 playing={playingTopVideo}
                 onTogglePlay={setPlayingTopVideo}
               />
 
               <div className="visual-course-details">
-                <h3>{topCourse.title}</h3>
+                <h3>{primaryBundle.bestCourse.title}</h3>
                 <div className="visual-meta-line">
-                  <span>{topCourse.provider}</span>
+                  <span>{primaryBundle.bestCourse.provider}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{topCourse.duration}</span>
+                  <span>⏱ {primaryBundle.estimatedTime.split("·")[0]?.trim()}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{topCourse.difficulty}</span>
+                  <span>{primaryBundle.bestCourse.difficulty}</span>
                 </div>
                 <div className="visual-project-chip">
                   <FolderGit2 size={14} color="var(--purple)" />
                   <span>
-                    <strong>Project:</strong> {topCourse.recommendedProject}
+                    <strong>Project:</strong> {primaryBundle.bestProject}
                   </span>
+                </div>
+                <div className="visual-meta-line" style={{ color: "var(--emerald)" }}>
+                  <span>📈 {primaryBundle.hiringImpact}</span>
                 </div>
                 <div className="ai-action-row" style={{ marginTop: 4 }}>
                   <button
@@ -390,10 +428,10 @@ export function DashboardData() {
                     onClick={() => setPlayingTopVideo((v) => !v)}
                     style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}
                   >
-                    {playingTopVideo ? "Close player" : "Play video"} <ArrowRight size={13} />
+                    {playingTopVideo ? "Close Player" : "▶ Play Video"}
                   </button>
-                  <Link className="quiet-link" href={`/learning?q=${encodeURIComponent(topSkill)}`}>
-                    Log XP (+100 XP) <ArrowRight size={12} />
+                  <Link className="quiet-link" href={primaryBundle.href}>
+                    Claim +100 XP <ArrowRight size={12} />
                   </Link>
                 </div>
               </div>

@@ -44,9 +44,9 @@ export function AuthShell({
               <span className="brand-ai">AI</span>
             </Link>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Link href="/" className="home-back-btn" aria-label="Back to Home">
+              <Link href="/" className="home-back-btn" aria-label="Home">
                 <span aria-hidden="true">🏠</span>
-                <span>Back to Home</span>
+                <span>Home</span>
               </Link>
               <ThemeToggle compact />
               <LanguageSwitcher compact />
@@ -89,9 +89,9 @@ export function AuthShell({
           style={{ width: "100%", maxWidth: 430, position: "sticky", top: 10, zIndex: 20 }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <Link href="/" className="home-back-btn" aria-label="Back to Home">
+            <Link href="/" className="home-back-btn" aria-label="Home">
               <span aria-hidden="true">🏠</span>
-              <span>Back to Home</span>
+              <span>Home</span>
             </Link>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <ThemeToggle compact />

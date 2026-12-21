@@ -520,3 +520,7 @@
 @media(max-width:760px){
   .mentor-course-split,.recommended-video-grid{grid-template-columns:1fr}
 }
+.gap-bar-btn{width:100%;border:0;border-top:1px solid var(--line-soft);background:transparent;cursor:pointer;padding:11px 8px;border-radius:8px;transition:background-color .15s ease,border-color .15s ease}
+.gap-bar-btn:hover{background:var(--glass-soft)}
+.gap-bar-btn.active{background:var(--glass-tint);outline:1px solid var(--border-accent)}
+

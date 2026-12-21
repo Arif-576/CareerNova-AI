@@ -399,8 +399,62 @@
 .pulse-card b{font:700 20px/1.2 Manrope,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
 .pulse-card small{font-size:12px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
+/* Landmark Illustrations, Vertical Journey Map, Skill Bundles, Quests & Rewards */
+.landmark-svg{width:100%;height:68px;display:block;border-radius:10px;margin-bottom:4px}
+.journey-map-track.vertical{flex-direction:column;overflow-x:visible;gap:6px;padding:10px 0 4px}
+.journey-segment.vertical{flex-direction:column;align-items:stretch;min-width:0;gap:6px}
+.journey-connector.vertical{justify-content:center;flex-direction:column;gap:0;padding:2px 0}
+.journey-connector.vertical .journey-path-line{width:2px;height:14px}
+
+.quests-rewards-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)}
+.quest-board,.rewards-board{display:grid;gap:10px;align-content:start}
+.quest-board-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.quest-board-head strong{font:700 13.5px Manrope,sans-serif;color:var(--ink)}
+.quest-board-head span{font-size:11.5px;color:var(--muted)}
+.quest-list{display:grid;gap:8px}
+.quest-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;background:var(--glass-soft);border:1px solid var(--border-glass);transition:transform .16s ease,border-color .16s ease}
+.quest-row:hover{transform:translateX(2px);border-color:var(--border-accent)}
+.quest-row.done{background:var(--success-bg);border-color:var(--success-border)}
+.quest-check-btn{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;border:1px solid var(--border-glass);background:var(--glass-surface-strong);color:var(--ink);font-size:13px;cursor:pointer;flex-shrink:0}
+.quest-check-btn.done{background:var(--emerald);border-color:var(--emerald);color:#fff}
+.quest-copy{flex:1;min-width:0}
+.quest-copy b{display:block;font-size:12.5px;color:var(--ink)}
+.quest-copy small{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+
+.rewards-shelf{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.reward-tile{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:11px;border:1px solid var(--border-glass);background:var(--glass-soft)}
+.reward-tile.unlocked{background:var(--glass-tint);border-color:var(--border-accent)}
+.reward-tile.locked{opacity:.72}
+.reward-emoji{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--glass-surface-strong);border:1px solid var(--border-glass);font-size:15px;flex-shrink:0}
+.reward-tile b{display:block;font-size:12px;color:var(--ink)}
+.reward-tile small{display:block;font-size:11px;color:var(--muted);margin-top:1px}
+
+.achievement-pop{animation:achievementPop .34s cubic-bezier(.16,1,.3,1)}
+@keyframes achievementPop{from{opacity:0;transform:scale(.95) translateY(4px)}to{opacity:1;transform:scale(1) translateY(0)}}
+
+.tree-node.selected{border-color:var(--blue);box-shadow:0 0 0 2px rgba(37,99,235,.18)}
+
+.skill-bundle-card{margin-top:6px;padding:14px;border-radius:14px;background:var(--glass-tint);border:1px solid var(--border-accent);display:grid;gap:12px}
+.skill-bundle-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.skill-bundle-top h3{margin:2px 0 0;font:700 15px Manrope,sans-serif;color:var(--ink)}
+.skill-bundle-grid{display:grid;grid-template-columns:minmax(0,260px) 1fr;gap:14px;align-items:center}
+.skill-bundle-grid.compact{grid-template-columns:minmax(0,220px) 1fr}
+.skill-bundle-facts{display:grid;gap:9px;min-width:0}
+.skill-fact-row{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.skill-fact-row svg{flex-shrink:0;margin-top:2px}
+.skill-fact-row small{display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+.skill-fact-row b{display:block;font-size:12.5px;line-height:1.35;color:var(--ink)}
+.skill-fact-row span{display:block;font-size:11.5px;color:var(--muted);margin-top:1px}
+.skill-fact-split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+@media(max-width:960px){
+  .quests-rewards-grid{grid-template-columns:1fr}
+  .skill-bundle-grid,.skill-bundle-grid.compact{grid-template-columns:1fr}
+}
 @media(max-width:760px){
   .tree-branches{grid-template-columns:1fr}
   .journey-segment{min-width:210px}
+  .journey-segment.vertical{min-width:0}
+  .rewards-shelf,.skill-fact-split{grid-template-columns:1fr}
 }
 

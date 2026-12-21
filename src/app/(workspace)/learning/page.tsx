@@ -126,8 +126,8 @@ export default function Learning() {
         <h1>{t("learn.title")}</h1>
         <p>
           {gapCount > 0
-            ? `Auto-picked for ${gapCount} skill gap${gapCount === 1 ? "" : "s"}${dreamCareer ? ` on your path to ${dreamCareer}` : ""}. Watch inline — no search needed.`
-            : "Auto-picked video lessons and portfolio projects tailored to your target role."}
+            ? `Auto-picked for ${gapCount} skill gap${gapCount === 1 ? "" : "s"}${dreamCareer ? ` (${dreamCareer})` : ""} · Video, Course, Project, Time & Impact included.`
+            : "Auto-picked video lessons, courses, and projects — no manual search needed."}
         </p>
       </section>
 
@@ -145,7 +145,7 @@ export default function Learning() {
         <div className="panel-heading" style={{ marginBottom: 12 }}>
           <div>
             <h2>Recommended For You Now</h2>
-            <p>Click Play to watch inline · Log completion for +100 XP</p>
+            <p>Best video · Best course · Best project · Estimated time · Hiring impact</p>
           </div>
           {recentCompleted.length > 0 && (
             <span className="xp-tabular" style={{ fontSize: 12.5, fontWeight: 700, color: "var(--emerald)" }}>
@@ -190,8 +190,11 @@ export default function Learning() {
                   <div className="visual-project-chip">
                     <FolderGit2 size={13} color="var(--purple)" />
                     <span>
-                      <strong>Build:</strong> {r.recommendedProject}
+                      <strong>Project:</strong> {r.recommendedProject}
                     </span>
+                  </div>
+                  <div className="visual-meta-line" style={{ color: "var(--emerald)", fontSize: 11.5 }}>
+                    <span>📈 {r.expectedHiringImpact}</span>
                   </div>
                   <div className="ai-action-row" style={{ marginTop: 6 }}>
                     <button
@@ -200,7 +203,7 @@ export default function Learning() {
                       onClick={() => setPlayingId(isPlaying ? null : r.id)}
                       style={{ minHeight: 36, padding: "0 12px", fontSize: 12.5 }}
                     >
-                      <Play size={13} fill="currentColor" /> {isPlaying ? "Close video" : "Play video"}
+                      <Play size={13} fill="currentColor" /> {isPlaying ? "Close" : "Play Video"}
                     </button>
                     <button
                       type="button"

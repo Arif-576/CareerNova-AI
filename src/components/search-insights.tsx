@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, BarChart3, LoaderCircle, Target, TrendingUp } from "lucide-react";
+import { SkillBundleCard } from "@/components/visual-progression";
+import { buildSkillBundle } from "@/lib/mentor-context";
 
 type Insights = {
   stages: Record<string, number>;
@@ -34,6 +36,7 @@ export function SearchInsights() {
   const [data, setData] = useState<Insights | null>(null);
   const [error, setError] = useState("");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [selectedGapIdx, setSelectedGapIdx] = useState(0);
 
   const load = () => {
     setError("");
@@ -188,26 +191,45 @@ export function SearchInsights() {
           <div className="panel-heading">
             <div>
               <h2>Repeated skill gaps</h2>
-              <p>Requirements that show up across your saved role reviews.</p>
+              <p>Tap any skill gap to launch its auto-picked video, course &amp; project</p>
             </div>
             <Link href="/roadmap" className="quiet-link">
-              Build a plan <ArrowRight size={13} />
+              Journey map <ArrowRight size={13} />
             </Link>
           </div>
           {data.skillGaps.length ? (
-            data.skillGaps.map((g) => (
-              <div className="gap-bar-row" key={g.requirement}>
-                <div>
-                  <b>{g.requirement}</b>
-                  <small>
-                    {g.count} {g.count === 1 ? "role" : "roles"} · {g.roles.slice(0, 3).join(", ")}
-                  </small>
-                </div>
-                <div className="gap-track">
-                  <i style={{ width: `${Math.max(12, (g.count / Math.max(...data.skillGaps.map((x) => x.count))) * 100)}%` }} />
-                </div>
+            <>
+              <div>
+                {data.skillGaps.map((g, idx) => (
+                  <button
+                    type="button"
+                    className={`gap-bar-row gap-bar-btn ${selectedGapIdx === idx ? "active" : ""}`}
+                    key={g.requirement}
+                    onClick={() => setSelectedGapIdx(idx)}
+                  >
+                    <div style={{ textAlign: "left" }}>
+                      <b>{g.requirement}</b>
+                      <small>
+                        {g.count} {g.count === 1 ? "role" : "roles"} · {g.roles.slice(0, 3).join(", ")}
+                      </small>
+                    </div>
+                    <div className="gap-track">
+                      <i style={{ width: `${Math.max(12, (g.count / Math.max(...data.skillGaps.map((x) => x.count))) * 100)}%` }} />
+                    </div>
+                  </button>
+                ))}
               </div>
-            ))
+              {data.skillGaps[selectedGapIdx] && (
+                <div style={{ marginTop: 12 }}>
+                  <SkillBundleCard
+                    bundle={buildSkillBundle(data.skillGaps[selectedGapIdx].requirement, "Target Role", {
+                      impactedRolesCount: data.skillGaps[selectedGapIdx].count,
+                    })}
+                    compact
+                  />
+                </div>
+              )}
+            </>
           ) : (
             <div className="empty-panel compact">
               <p>Review job descriptions to see recurring requirements and skills to build.</p>

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  ArrowDown,
   ArrowRight,
   BookmarkPlus,
   Check,
@@ -31,6 +32,12 @@ import {
 } from "lucide-react";
 import { CourseThumbnailVideo } from "@/components/course-thumbnail";
 import { useLanguage } from "@/components/language-provider";
+import {
+  LandmarkIllustration,
+  LevelProgressionMap,
+  SkillBundleCard,
+} from "@/components/visual-progression";
+import { buildSkillBundle } from "@/lib/mentor-context";
 
 type Mode = "analysis" | "matches" | "roadmap" | "interview" | "coach";
 
@@ -101,6 +108,8 @@ export function CoachTool({ mode }: { mode: Mode }) {
   const [horizon, setHorizon] = useState("90 days");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Record<string, any> | null>(null);
+  const [roadmapGamification, setRoadmapGamification] = useState<any>(null);
+  const [topBundle, setTopBundle] = useState<any>(null);
   const [error, setError] = useState("");
   const answerRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -128,26 +137,38 @@ export function CoachTool({ mode }: { mode: Mode }) {
         if (Array.isArray(osData?.memories)) setMemoryCues(osData.memories.slice(0, 6));
         if (Array.isArray(appsData?.applications)) setSavedRoles(appsData.applications.slice(0, 12));
       });
-    } else if (mode === "analysis" || mode === "matches" || mode === "roadmap") {
+    } else if (mode === "analysis" || mode === "matches" || mode === "roadmap" || mode === "coach") {
       const gapParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("gap") : "";
       Promise.all([
         fetch("/api/profile").then((r) => (r.ok ? r.json() : null)).catch(() => null),
         fetch("/api/insights").then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      ]).then(([profileData, insightsData]) => {
+        fetch("/api/mentor-brief").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]).then(([profileData, insightsData, briefData]) => {
         if (cancelled) return;
+        if (briefData?.brief?.gamification) {
+          setRoadmapGamification(briefData.brief.gamification);
+        }
+        if (briefData?.brief?.topSkill) {
+          setTopBundle(
+            buildSkillBundle(
+              briefData.brief.topSkill,
+              briefData.brief.position?.targetRole || "Target Role",
+              { topJobTitle: briefData.brief.topJob?.title },
+            ),
+          );
+        }
         const p = profileData?.profile;
         const gaps: string[] = Array.isArray(insightsData?.skillGaps)
           ? insightsData.skillGaps.slice(0, 3).map((g: any) => g.requirement)
           : [];
         const parts: string[] = [];
-        if (p?.current_role) parts.push(`Current role: ${p.current_role}`);
-        if (p?.experience) parts.push(`Experience: ${p.experience}`);
-        if (Array.isArray(p?.skills) && p.skills.length) parts.push(`Skills: ${p.skills.join(", ")}`);
-        if (p?.dream_career) parts.push(`Target direction: ${p.dream_career}`);
-        if (gapParam) parts.push(`Priority gap to close: ${gapParam}`);
-        else if (gaps.length) parts.push(`Repeated role gaps to address: ${gaps.join(", ")}`);
+        if (p?.current_role) parts.push(`Role: ${p.current_role}`);
+        if (Array.isArray(p?.skills) && p.skills.length) parts.push(`Skills: ${p.skills.slice(0, 5).join(", ")}`);
+        if (p?.dream_career) parts.push(`Goal: ${p.dream_career}`);
+        if (gapParam) parts.push(`Priority gap: ${gapParam}`);
+        else if (gaps.length) parts.push(`Gaps: ${gaps.join(", ")}`);
 
-        const prefill = parts.join(". ");
+        const prefill = parts.join(" · ");
         if (prefill) {
           setProfilePrefill(prefill);
           setInput((current) => (current.trim() ? current : prefill));
@@ -166,11 +187,11 @@ export function CoachTool({ mode }: { mode: Mode }) {
   }, [timerRunning]);
 
   const title = {
-    analysis: "Career clarity, grounded in you.",
-    matches: "Find paths that fit your kind of ambition.",
-    roadmap: "A plan you can actually make progress on.",
-    interview: "Practice rounds that build real composure.",
-    coach: "A good place to think out loud.",
+    analysis: "Visual Skill Tree & Readiness",
+    matches: "Top Role Matches",
+    roadmap: "Career Quest Journey Map",
+    interview: "Interview Arena Drills",
+    coach: "Ask Nova AI",
   }[mode];
 
   function handleCategoryChange(nextCat: keyof typeof interviewQuestions) {
@@ -332,21 +353,47 @@ export function CoachTool({ mode }: { mode: Mode }) {
         <div className="tool-icon">
           <Icon mode={mode} />
         </div>
-        <div className="eyebrow">CAREERNOVA · {mode === "interview" ? "INTERVIEW SIMULATOR" : mode.toUpperCase()}</div>
+        <div className="eyebrow">CAREERNOVA · {mode === "interview" ? "INTERVIEW ARENA" : mode.toUpperCase()}</div>
         <h1>{title}</h1>
         <p>
           {mode === "interview"
-            ? "Run timed voice or written practice rounds, tailor drills to a saved job, and answer live follow-ups."
-            : "Pre-filled from your profile and search gaps—refine if needed or generate insights in one click."}
+            ? "Timed voice + STAR scoring."
+            : mode === "roadmap"
+              ? "Clear quests from 🏠 Beginner Camp to 👑 Dream Job Kingdom."
+              : "Concise missions backed by your profile, jobs, and skill gaps."}
         </p>
       </section>
+
+      {mode === "roadmap" && roadmapGamification && !result && (
+        <div style={{ marginBottom: 16 }}>
+          <LevelProgressionMap
+            xp={roadmapGamification.xp}
+            level={roadmapGamification.level}
+            levelTitle={roadmapGamification.levelTitle}
+            nextLevelXp={roadmapGamification.nextLevelXp}
+            levelProgressPct={roadmapGamification.levelProgressPct}
+            streakDays={roadmapGamification.streakDays}
+            weeklyChallenge={roadmapGamification.weeklyChallenge}
+            quests={roadmapGamification.quests}
+            rewards={roadmapGamification.rewards}
+            levels={roadmapGamification.levels}
+            badges={roadmapGamification.badges}
+            vertical
+          />
+          {topBundle && (
+            <div style={{ marginTop: 14 }}>
+              <SkillBundleCard bundle={topBundle} />
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="tool-card">
         <div className="tool-card-top">
           <span>
-            <Sparkles size={14} /> {mode === "interview" ? "SIMULATOR SESSION" : "GROUNDED IN YOUR CONTEXT"}
+            <Sparkles size={14} /> {mode === "interview" ? "ARENA DRILL" : mode === "roadmap" ? "CUSTOMIZE JOURNEY MAP" : "NOVA MISSION PROMPT"}
           </span>
-          <span className="privacy-label">Private to your account</span>
+          <span className="privacy-label">Private</span>
         </div>
 
         {mode === "roadmap" && (
@@ -666,7 +713,7 @@ function MentorIntelligencePanel({ r, hideTop = false }: { r: Record<string, any
         <div className="mentor-rec-card">
           <div className="ai-compact-lines">
             <p>
-              <strong>🎯 Next Action:</strong> {r.nextAction || recs[0]?.nextAction || "Start your top recommended module."}
+              <strong>🎯 Next Mission:</strong> {r.nextAction || recs[0]?.nextAction || "Start your top recommended module."}
             </p>
             <p>
               <strong>⏱ Time Needed:</strong> {r.timeRequired || recs[0]?.timeRequired || "30 min today"}
@@ -679,19 +726,19 @@ function MentorIntelligencePanel({ r, hideTop = false }: { r: Record<string, any
             <Link
               className="button button-primary"
               href={recs[0]?.href || "/learning"}
-              style={{ minHeight: 36, padding: "0 13px", fontSize: 12.5 }}
+              style={{ minHeight: 36, padding: "0 14px", fontSize: 12.5 }}
             >
-              <Sparkles size={13} /> Start <ArrowRight size={13} />
+              ▶ Start Now
             </Link>
             {(steps.length > 0 || recs.length > 0) && (
               <button type="button" className="show-more-btn" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
                 {expanded ? (
                   <>
-                    Show less <ChevronUp size={13} />
+                    Show Less <ChevronUp size={13} />
                   </>
                 ) : (
                   <>
-                    Show more <ChevronDown size={13} />
+                    Show More <ChevronDown size={13} />
                   </>
                 )}
               </button>
@@ -705,11 +752,11 @@ function MentorIntelligencePanel({ r, hideTop = false }: { r: Record<string, any
           <button type="button" className="show-more-btn" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
             {expanded ? (
               <>
-                Show less <ChevronUp size={13} />
+                Show Less <ChevronUp size={13} />
               </>
             ) : (
               <>
-                Show more ({recs.length} Nova actions) <ChevronDown size={13} />
+                Show More ({recs.length} insights) <ChevronDown size={13} />
               </>
             )}
           </button>
@@ -717,35 +764,32 @@ function MentorIntelligencePanel({ r, hideTop = false }: { r: Record<string, any
       )}
 
       {primaryCourseRec && (
-        <div className="panel" style={{ padding: 14, background: "var(--glass-soft)" }}>
-          <div className="mentor-course-split">
-            <CourseThumbnailVideo
-              title={primaryCourseRec.title}
-              videoTitle={primaryCourseRec.videoTitle}
-              videoUrl={primaryCourseRec.videoUrl}
-              duration={primaryCourseRec.timeRequired || "4 hrs"}
-              difficulty={primaryCourseRec.courseDifficulty || "Beginner"}
-              provider={primaryCourseRec.courseProvider}
-              thumbnailKey={primaryCourseRec.thumbnailKey}
-              compact
-            />
-            <div style={{ display: "grid", gap: 6 }}>
-              <span className="mentor-rec-cat">RECOMMENDED VIDEO COURSE</span>
-              <b style={{ fontSize: 14.5, color: "var(--ink)" }}>{primaryCourseRec.title}</b>
-              <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                {primaryCourseRec.courseProvider || "Curated"} · {primaryCourseRec.timeRequired} · {primaryCourseRec.courseDifficulty || "Practical"}
-              </span>
-              {primaryCourseRec.recommendedProject && (
-                <div className="visual-project-chip">
-                  <FolderGit2 size={13} color="var(--purple)" />
-                  <span>
-                    <strong>Project:</strong> {primaryCourseRec.recommendedProject}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <SkillBundleCard
+          bundle={{
+            skill: primaryCourseRec.title || "Priority Skill",
+            bestVideo: {
+              title: primaryCourseRec.videoTitle || primaryCourseRec.title,
+              url: primaryCourseRec.videoUrl,
+              provider: primaryCourseRec.courseProvider || "Curated",
+              duration: primaryCourseRec.timeRequired || "4 hrs",
+              difficulty: primaryCourseRec.courseDifficulty || "Practical",
+              thumbnailKey: primaryCourseRec.thumbnailKey || "software",
+              path: "Software",
+            },
+            bestCourse: {
+              title: primaryCourseRec.title,
+              provider: primaryCourseRec.courseProvider || "Curated",
+              url: primaryCourseRec.href || "/learning",
+              duration: primaryCourseRec.timeRequired || "4 hrs",
+              difficulty: primaryCourseRec.courseDifficulty || "Practical",
+            },
+            bestProject: primaryCourseRec.recommendedProject || "Ship 1 portfolio case study",
+            estimatedTime: primaryCourseRec.timeRequired || "4 hrs · Week 1",
+            hiringImpact: primaryCourseRec.hiringImpact || "Raises role match score",
+            href: primaryCourseRec.href || "/learning",
+          }}
+          compact
+        />
       )}
 
       {expanded && (
@@ -800,11 +844,11 @@ function MentorIntelligencePanel({ r, hideTop = false }: { r: Record<string, any
 }
 
 const LANDMARK_THEMES = [
-  { emoji: "🏠", landmark: "Beginner Village", reward: "Compass Token" },
+  { emoji: "🏠", landmark: "Beginner Camp", reward: "Compass Token" },
   { emoji: "⚔️", landmark: "Skill Forest", reward: "Skill Crest" },
-  { emoji: "🔥", landmark: "Proof Mountain", reward: "Forge Shield" },
-  { emoji: "🚀", landmark: "Interview City", reward: "Voice Wings" },
-  { emoji: "👑", landmark: "Career Kingdom", reward: "Career Crown" },
+  { emoji: "🚀", landmark: "Project Launch Pad", reward: "Launch Badge" },
+  { emoji: "💼", landmark: "Interview Arena", reward: "Arena Trophy" },
+  { emoji: "👑", landmark: "Dream Job Kingdom", reward: "Kingdom Crown" },
 ];
 
 function RoadmapInteractive({ r }: { r: Record<string, any> }) {
@@ -827,7 +871,7 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
       });
       if (res.ok) {
         setSyncedMilestones((prev) => ({ ...prev, [milestoneTitle]: true }));
-        setCelebrate(`Quest locked into Goals: "${milestoneTitle}" (+50 XP)`);
+        setCelebrate(`Quest locked: "${milestoneTitle}" (+50 XP)`);
         setTimeout(() => setCelebrate(""), 3000);
       }
     } catch {
@@ -850,12 +894,12 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
       </div>
 
       {celebrate && (
-        <div className="celebration-toast" role="status" style={{ marginTop: 10 }}>
+        <div className="celebration-toast achievement-pop" role="status" style={{ marginTop: 10 }}>
           <Sparkles size={15} /> {celebrate}
         </div>
       )}
 
-      <div className="journey-map-track" style={{ marginTop: 14 }}>
+      <div className="journey-map-track vertical" style={{ marginTop: 14 }}>
         {levels.map((m: any, idx: number) => {
           const tasks = Array.isArray(m.tasks) ? m.tasks : [];
           const completedCount = tasks.filter((t: any) => checkedTasks[`${m.title}:${t.title}`]).length;
@@ -867,8 +911,9 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
           const theme = LANDMARK_THEMES[idx] || LANDMARK_THEMES[LANDMARK_THEMES.length - 1];
 
           return (
-            <div className="journey-segment" key={`${m.title}-${idx}`}>
+            <div className="journey-segment vertical" key={`${m.title}-${idx}`}>
               <div className={`journey-landmark ${stateClass}`}>
+                <LandmarkIllustration level={idx + 1} stateClass={stateClass} />
                 <div className="journey-landmark-top">
                   <span className={`journey-emoji-orb ${stateClass}`} aria-hidden="true">
                     <span>{theme.emoji}</span>
@@ -883,13 +928,15 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
                   </div>
                 </div>
 
-                <div className="journey-landmark-name">{theme.landmark}</div>
+                <div className="journey-landmark-name">
+                  {theme.emoji} {theme.landmark}
+                </div>
                 <h3>{m.title}</h3>
                 <p>{m.period}</p>
 
                 <div className="journey-reward-row">
                   <Trophy size={11} />
-                  <span>{theme.reward}</span>
+                  <span>Reward: {theme.reward}</span>
                 </div>
 
                 <div className="level-node-foot">
@@ -936,9 +983,9 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
                 )}
               </div>
               {idx < levels.length - 1 && (
-                <div className={`journey-connector ${allDone ? "completed" : ""}`} aria-hidden="true">
+                <div className={`journey-connector vertical ${allDone ? "completed" : ""}`} aria-hidden="true">
                   <span className="journey-path-line" />
-                  <ArrowRight size={14} />
+                  <ArrowDown size={14} />
                 </div>
               )}
             </div>
@@ -949,7 +996,7 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
       {r.firstStep && (
         <div className="ai-compact-lines" style={{ marginTop: 14, padding: 12, borderRadius: 12, background: "var(--glass-soft)", border: "1px solid var(--border-glass)" }}>
           <p>
-            <strong>🎯 Next Action:</strong> {r.nextAction || r.firstStep}
+            <strong>🎯 Next Mission:</strong> {r.nextAction || r.firstStep}
           </p>
           <p>
             <strong>⏱ Time Needed:</strong> {r.timeRequired || "30–45 min today"}
@@ -976,13 +1023,17 @@ function Result({
   speakLabel?: string;
 }) {
   const [showMoreAnalysis, setShowMoreAnalysis] = useState(false);
+  const [selectedGapIdx, setSelectedGapIdx] = useState(0);
 
   if (mode === "analysis") {
     const strengths = Array.isArray(r.strengths) ? r.strengths : [];
     const gaps = Array.isArray(r.gaps) ? r.gaps : [];
+    const selectedGap = gaps[selectedGapIdx] || gaps[0] || "";
+    const autoBundle = selectedGap ? buildSkillBundle(selectedGap, r.summary || "Target Role") : null;
+
     return (
       <section className="result-card">
-        <h2>Career Readiness &amp; Visual Skill Tree</h2>
+        <h2>Visual Skill Tree &amp; Readiness</h2>
         <ScoreLine label="Career readiness" value={r.careerReadiness} />
 
         <div className="skill-tree-canvas" style={{ marginTop: 14 }}>
@@ -992,7 +1043,7 @@ function Result({
           </div>
           <div className="tree-branches">
             <div className="tree-branch-col">
-              <div className="tree-branch-label">Unlocked Core Skills</div>
+              <div className="tree-branch-label">Unlocked Core</div>
               <div className="tree-node-stack">
                 {strengths.slice(0, 4).map((s: string, idx: number) => (
                   <div className="tree-node unlocked" key={idx}>
@@ -1008,28 +1059,34 @@ function Result({
               </div>
             </div>
             <div className="tree-branch-col">
-              <div className="tree-branch-label">Priority Unlocks</div>
+              <div className="tree-branch-label">Priority Unlocks (tap to load course + video)</div>
               <div className="tree-node-stack">
                 {gaps.slice(0, 4).map((g: string, idx: number) => (
-                  <Link href={`/learning?q=${encodeURIComponent(g)}`} className={`tree-node ${idx === 0 ? "next" : "locked"}`} key={idx}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGapIdx(idx)}
+                    className={`tree-node ${idx === 0 ? "next" : "locked"} ${selectedGapIdx === idx ? "selected" : ""}`}
+                    key={idx}
+                  >
                     <span className="tree-node-dot">
                       {idx === 0 ? <Play size={11} fill="currentColor" /> : <Lock size={12} />}
                     </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
                       <b>{g}</b>
-                      <small>{idx === 0 ? "Up Next · +100 XP" : "Unlock course"}</small>
+                      <small>{idx === 0 ? "Up Next · +100 XP" : "Tap for video & project"}</small>
                     </div>
                     <ArrowRight size={13} />
-                  </Link>
+                  </button>
                 ))}
               </div>
             </div>
           </div>
+          {autoBundle && <SkillBundleCard bundle={autoBundle} compact />}
         </div>
 
         <div className="ai-compact-lines" style={{ marginTop: 14 }}>
           <p>
-            <strong>🎯 Next Action:</strong> {r.nextAction || `Unlock ${gaps[0] || "your top priority skill"} now`}
+            <strong>🎯 Next Mission:</strong> {r.nextAction || `Unlock ${gaps[0] || "your top priority skill"} now`}
           </p>
           <p>
             <strong>⏱ Time Needed:</strong> {r.timeRequired || "Week 1 · 4–6 hours"}
@@ -1041,16 +1098,16 @@ function Result({
 
         <div className="ai-action-row" style={{ marginTop: 12 }}>
           <Link className="button button-primary" href={`/learning?q=${encodeURIComponent(gaps[0] || "")}`} style={{ minHeight: 36, padding: "0 14px", fontSize: 12.5 }}>
-            Start unlocking <ArrowRight size={13} />
+            ▶ Start Now
           </Link>
           <button type="button" className="show-more-btn" onClick={() => setShowMoreAnalysis((v) => !v)}>
             {showMoreAnalysis ? (
               <>
-                Show less <ChevronUp size={13} />
+                Show Less <ChevronUp size={13} />
               </>
             ) : (
               <>
-                Show more <ChevronDown size={13} />
+                Show More <ChevronDown size={13} />
               </>
             )}
           </button>
@@ -1100,7 +1157,7 @@ function Result({
   return (
     <section className="result-card">
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-        <h2>Nova Next Move</h2>
+        <h2>Nova Next Mission</h2>
         {onSpeak && (r.nextAction || r.response) && (
           <button type="button" className="sim-timer-btn" onClick={() => onSpeak(String(r.nextAction || r.response))}>
             <Volume2 size={13} /> {speakLabel || "Read aloud"}
@@ -1109,7 +1166,7 @@ function Result({
       </div>
       <div className="ai-compact-lines" style={{ marginTop: 10 }}>
         <p>
-          <strong>🎯 Next Action:</strong> {r.nextAction || r.response}
+          <strong>🎯 Next Mission:</strong> {r.nextAction || r.response}
         </p>
         <p>
           <strong>⏱ Time Needed:</strong> {r.timeRequired || "15–30 min today"}
@@ -1120,7 +1177,7 @@ function Result({
       </div>
       <div className="ai-action-row">
         <Link className="button button-primary" href={r.recommendations?.[0]?.href || "/learning"} style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}>
-          <Sparkles size={14} /> Start now <ArrowRight size={13} />
+          ▶ Start Now
         </Link>
         {r.oneQuestion && (
           <span style={{ fontSize: 12.5, color: "var(--muted)" }}>{r.oneQuestion}</span>

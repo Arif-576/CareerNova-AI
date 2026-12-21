@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildMentorSynthesis, type MentorContextSnapshot } from "./mentor-context";
+import { buildMentorSynthesis, buildSkillBundle, type MentorContextSnapshot } from "./mentor-context";
 
 test("buildMentorSynthesis provides concrete 4-part recommendations even for a brand-new sparse user", () => {
   const sparseCtx: MentorContextSnapshot = {
@@ -131,11 +131,30 @@ test("buildMentorSynthesis prioritizes recurring job fit gaps, roadmap milestone
   assert.ok(synthesis.recommendations[0].thumbnailKey);
   assert.equal(synthesis.recommendations[2].href, "/career?tab=roadmap");
   assert.equal(synthesis.gamification.levels.length, 5);
-  assert.equal(synthesis.gamification.levels[0].emoji, "🏠");
-  assert.equal(synthesis.gamification.levels[4].emoji, "👑");
+  assert.deepEqual(
+    synthesis.gamification.levels.map((l) => `${l.emoji} ${l.landmark}`),
+    [
+      "🏠 Beginner Camp",
+      "⚔️ Skill Forest",
+      "🚀 Project Launch Pad",
+      "💼 Interview Arena",
+      "👑 Dream Job Kingdom",
+    ],
+  );
   assert.ok(synthesis.gamification.xp >= 150);
   assert.ok(synthesis.gamification.streakDays >= 1);
   assert.ok(synthesis.gamification.weeklyChallenge.rewardXp >= 100);
+  assert.ok(synthesis.gamification.quests.length >= 3);
+  assert.ok(synthesis.gamification.rewards.length >= 4);
   assert.ok(synthesis.gamification.badges.length >= 4);
   assert.ok(synthesis.skillTree.nodes.length >= 4);
+  assert.ok(synthesis.skillBundles.length >= 1);
+
+  const bundle = buildSkillBundle("SQL", "Data Analyst");
+  assert.ok(bundle.bestVideo.url.startsWith("https://"));
+  assert.ok(bundle.bestVideo.provider.length > 1);
+  assert.ok(bundle.bestCourse.title.length > 3);
+  assert.ok(bundle.bestProject.length > 5);
+  assert.ok(bundle.estimatedTime.length > 2);
+  assert.ok(bundle.hiringImpact.includes("%"));
 });

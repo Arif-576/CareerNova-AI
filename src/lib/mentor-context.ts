@@ -138,6 +138,53 @@ export type WeeklyChallenge = {
   ctaLabel: string;
 };
 
+export type DailyQuest = {
+  id: string;
+  emoji: string;
+  title: string;
+  skill: string;
+  xpReward: number;
+  rewardTitle: string;
+  progress: number;
+  target: number;
+  completed: boolean;
+  href: string;
+  ctaLabel: string;
+};
+
+export type RewardItem = {
+  id: string;
+  emoji: string;
+  title: string;
+  xpRequired: number;
+  unlocked: boolean;
+  perk: string;
+};
+
+export type SkillBundle = {
+  skill: string;
+  bestVideo: {
+    title: string;
+    url: string;
+    provider: string;
+    duration: string;
+    difficulty: string;
+    thumbnailKey: CourseThumbnailKey;
+    path: string;
+  };
+  bestCourse: {
+    title: string;
+    provider: string;
+    url: string;
+    duration: string;
+    difficulty: string;
+  };
+  bestProject: string;
+  estimatedTime: string;
+  hiringImpact: string;
+  href: string;
+};
+
 export type SkillTreeNode = {
   id: string;
   name: string;
@@ -146,6 +193,7 @@ export type SkillTreeNode = {
   xpReward: number;
   courseTitle?: string;
   href: string;
+  bundle?: SkillBundle;
 };
 
 export type MentorSynthesis = {
@@ -181,6 +229,7 @@ export type MentorSynthesis = {
   timeRequired: string;
   signalsReviewed: number;
   recommendations: StructuredRecommendation[];
+  skillBundles: SkillBundle[];
   gamification: {
     xp: number;
     level: number;
@@ -189,6 +238,8 @@ export type MentorSynthesis = {
     levelProgressPct: number;
     streakDays: number;
     weeklyChallenge: WeeklyChallenge;
+    quests: DailyQuest[];
+    rewards: RewardItem[];
     badges: GamificationBadge[];
     levels: GamificationLevelNode[];
   };
@@ -297,6 +348,39 @@ export function matchLearningResource(topSkill: string, targetRole: string): Lea
   }).sort((a, b) => b.score - a.score);
 
   return scored[0]?.item || LEARNING_CATALOG[0];
+}
+
+export function buildSkillBundle(
+  skill: string,
+  targetRole: string,
+  options?: { topJobTitle?: string; impactedRolesCount?: number },
+): SkillBundle {
+  const course = matchLearningResource(skill, targetRole);
+  const impacted = options?.impactedRolesCount ?? 4;
+  const roleHint = options?.topJobTitle || targetRole || "target roles";
+  return {
+    skill,
+    bestVideo: {
+      title: course.videoTitle,
+      url: course.videoUrl,
+      provider: course.provider,
+      duration: course.duration.split("·")[0]?.trim() || course.duration,
+      difficulty: course.difficulty,
+      thumbnailKey: getCourseThumbnailKey(course),
+      path: course.path,
+    },
+    bestCourse: {
+      title: course.title,
+      provider: course.provider,
+      url: course.url,
+      duration: course.duration,
+      difficulty: course.difficulty,
+    },
+    bestProject: course.recommendedProject,
+    estimatedTime: course.duration,
+    hiringImpact: `+${Math.min(28, 12 + impacted * 3)}% match across ${impacted} ${roleHint} openings`,
+    href: `/learning?q=${encodeURIComponent(skill)}`,
+  };
 }
 
 export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesis {
@@ -539,10 +623,10 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
 
   const level = xp >= 650 ? 5 : xp >= 480 ? 4 : xp >= 300 ? 3 : xp >= 150 ? 2 : 1;
   const levelTitles = [
-    "Village Explorer",
+    "Camp Explorer",
     "Forest Challenger",
-    "Mountain Builder",
-    "City Contender",
+    "Launch Builder",
+    "Arena Contender",
     "Kingdom Champion",
   ];
   const levelTitle = levelTitles[level - 1];
@@ -556,15 +640,15 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
   const lvl3Done = ctx.latestResumeScore !== null && ctx.savedJobs.length >= 1;
   const lvl4Done = ctx.interviews.length >= 1;
   const lvl5Done = Boolean(ctx.activeOffer) || (lvl4Done && ctx.interviews.length >= 2 && ctx.savedJobs.length >= 2);
-  const shortTarget = targetRole.split(/\s+/).slice(0, 2).join(" ") || "Career";
+  const shortTarget = targetRole.split(/\s+/).slice(0, 2).join(" ") || "Dream Job";
 
   const levels: GamificationLevelNode[] = [
     {
       level: 1,
       emoji: "🏠",
-      landmark: "Beginner Village",
+      landmark: "Beginner Camp",
       title: "Direction & Score",
-      subtitle: `${targetRole} target locked`,
+      subtitle: `${targetRole}`,
       xpReward: 60,
       rewardBadge: "Compass Token",
       status: lvl1Done ? "completed" : "active",
@@ -573,7 +657,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
     {
       level: 2,
       emoji: "⚔️",
-      landmark: `${topSkill} Forest`,
+      landmark: "Skill Forest",
       title: `Unlock ${topSkill}`,
       subtitle: topCourse.title,
       xpReward: 100,
@@ -583,34 +667,34 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
     },
     {
       level: 3,
-      emoji: "🔥",
-      landmark: "Proof Mountain",
-      title: "Project & Resume Fit",
-      subtitle: `Tailor for ${topJob.company}`,
+      emoji: "🚀",
+      landmark: "Project Launch Pad",
+      title: "Proof & Resume Fit",
+      subtitle: topProject.title,
       xpReward: 150,
-      rewardBadge: "Forge Shield",
+      rewardBadge: "Launch Badge",
       status: lvl3Done ? "completed" : lvl2Done || ctx.savedJobs.length >= 1 ? "active" : "locked",
       href: "/resume",
     },
     {
       level: 4,
-      emoji: "🚀",
-      landmark: "Interview City",
+      emoji: "💼",
+      landmark: "Interview Arena",
       title: "Timed STAR Drills",
-      subtitle: "Score 80+ mock rounds",
+      subtitle: "80+ mock readiness",
       xpReward: 200,
-      rewardBadge: "Voice Wings",
+      rewardBadge: "Arena Trophy",
       status: lvl4Done ? "completed" : lvl3Done ? "active" : "locked",
       href: "/interview",
     },
     {
       level: 5,
       emoji: "👑",
-      landmark: `${shortTarget} Kingdom`,
-      title: "Offers & Mastery",
-      subtitle: `Convert ${topJob.title}`,
+      landmark: "Dream Job Kingdom",
+      title: `${shortTarget} Offers`,
+      subtitle: topJob.title,
       xpReward: 300,
-      rewardBadge: "Career Crown",
+      rewardBadge: "Kingdom Crown",
       status: lvl5Done ? "completed" : lvl4Done ? "active" : "locked",
       href: "/outcomes",
     },
@@ -620,7 +704,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
   const challengeProgress = (completedLearningCount > 0 || ctx.memories.length > 0 ? 1 : 0) + (ctx.interviews.length > 0 ? 1 : 0);
   const weeklyChallenge: WeeklyChallenge = {
     id: "weekly-ship-drill",
-    title: `Watch ${topSkill} video + complete 1 mock round`,
+    title: `Watch ${topSkill} video + 1 mock round`,
     rewardXp: 250,
     progress: challengeProgress,
     target: 2,
@@ -628,36 +712,122 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
     ctaLabel: challengeProgress >= 2 ? "Claimed" : challengeProgress === 1 ? "Run mock round" : "Watch lesson",
   };
 
+  const quests: DailyQuest[] = [
+    {
+      id: "quest-video",
+      emoji: "🎬",
+      title: `Watch ${topSkill} video (${topCourse.duration.split("·")[0]?.trim() || "4h"})`,
+      skill: topSkill,
+      xpReward: 100,
+      rewardTitle: "Skill Crest",
+      progress: completedLearningCount > 0 ? 1 : 0,
+      target: 1,
+      completed: completedLearningCount > 0,
+      href: `/learning?q=${encodeURIComponent(topSkill)}`,
+      ctaLabel: completedLearningCount > 0 ? "Completed" : "Watch now",
+    },
+    {
+      id: "quest-project",
+      emoji: "🚀",
+      title: `Ship project proof: ${topCourse.recommendedProject}`,
+      skill: topSkill,
+      xpReward: 150,
+      rewardTitle: "Launch Badge",
+      progress: ctx.memories.length > 0 ? 1 : 0,
+      target: 1,
+      completed: ctx.memories.length > 0,
+      href: "/career-os",
+      ctaLabel: ctx.memories.length > 0 ? "Logged" : "Log proof",
+    },
+    {
+      id: "quest-arena",
+      emoji: "💼",
+      title: `Run 1 voice drill for ${topJob.title}`,
+      skill: topSkill,
+      xpReward: 120,
+      rewardTitle: "Arena Trophy",
+      progress: ctx.interviews.length > 0 ? 1 : 0,
+      target: 1,
+      completed: ctx.interviews.length > 0,
+      href: "/interview",
+      ctaLabel: ctx.interviews.length > 0 ? "Completed" : "Start drill",
+    },
+  ];
+
+  const rewards: RewardItem[] = [
+    {
+      id: "reward-compass",
+      emoji: "🧭",
+      title: "Compass Token",
+      xpRequired: 60,
+      unlocked: xp >= 60,
+      perk: "Career score calibrated",
+    },
+    {
+      id: "reward-crest",
+      emoji: "🛡️",
+      title: "Skill Crest",
+      xpRequired: 150,
+      unlocked: xp >= 150 || lvl2Done,
+      perk: "+15% match boost unlocked",
+    },
+    {
+      id: "reward-launch",
+      emoji: "🚀",
+      title: "Launch Badge",
+      xpRequired: 300,
+      unlocked: xp >= 300 || lvl3Done,
+      perk: "Recruiter proof pack ready",
+    },
+    {
+      id: "reward-crown",
+      emoji: "👑",
+      title: "Kingdom Crown",
+      xpRequired: 650,
+      unlocked: xp >= 650 || lvl5Done,
+      perk: "Offer negotiation tier",
+    },
+  ];
+
   const badges: GamificationBadge[] = [
     {
       id: "badge-calibrated",
-      title: "Target Locked",
+      title: "Compass Token",
       earned: lvl1Done,
       xp: 60,
-      hint: "Complete profile & target role",
+      hint: "Beginner Camp cleared",
     },
     {
       id: "badge-learner",
-      title: "Skill Unlocker",
+      title: "Skill Crest",
       earned: lvl2Done,
       xp: 100,
-      hint: "Finish 1 course or Career Memory win",
+      hint: "Skill Forest lesson done",
     },
     {
       id: "badge-pipeline",
-      title: "Pipeline Active",
+      title: "Launch Badge",
       earned: ctx.savedJobs.length >= 1,
-      xp: 75,
-      hint: "Save or score a real role match",
+      xp: 150,
+      hint: "Project Launch Pad active",
     },
     {
       id: "badge-interview",
-      title: "Voice Ready",
+      title: "Arena Trophy",
       earned: ctx.interviews.length >= 1,
-      xp: 120,
-      hint: "Complete 1 timed STAR round",
+      xp: 200,
+      hint: "Interview Arena round scored",
     },
   ];
+
+  const skillBundles: SkillBundle[] = [topSkill, ...skillGaps.filter((g) => g !== topSkill)]
+    .slice(0, 4)
+    .map((skillName, idx) =>
+      buildSkillBundle(skillName, targetRole, {
+        topJobTitle: topJob.title,
+        impactedRolesCount: idx === 0 ? impactedRolesCount : Math.max(2, impactedRolesCount - idx),
+      }),
+    );
 
   const coreNodes: SkillTreeNode[] = (skills.length ? skills : ["Problem Solving", "Execution"])
     .slice(0, 3)
@@ -668,10 +838,15 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       status: "unlocked",
       xpReward: 50,
       href: "/profile",
+      bundle: buildSkillBundle(skill, targetRole, { topJobTitle: topJob.title, impactedRolesCount: 3 }),
     }));
 
   const gapNodes: SkillTreeNode[] = skillGaps.slice(0, 3).map((gapName, idx) => {
     const matched = matchLearningResource(gapName, targetRole);
+    const bundle = buildSkillBundle(gapName, targetRole, {
+      topJobTitle: topJob.title,
+      impactedRolesCount: idx === 0 ? impactedRolesCount : Math.max(2, impactedRolesCount - idx),
+    });
     return {
       id: `gap-${idx}`,
       name: gapName,
@@ -680,6 +855,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       xpReward: idx === 0 ? 100 : 150,
       courseTitle: matched.title,
       href: `/learning?q=${encodeURIComponent(gapName)}`,
+      bundle,
     };
   });
 
@@ -708,6 +884,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
     timeRequired: primaryTimeRequired,
     signalsReviewed: 7,
     recommendations,
+    skillBundles,
     gamification: {
       xp,
       level,
@@ -716,6 +893,8 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       levelProgressPct,
       streakDays,
       weeklyChallenge,
+      quests,
+      rewards,
       badges,
       levels,
     },

@@ -285,9 +285,15 @@ export default function Onboarding() {
   return (
     <div className="onboarding">
       <div style={{ width: "min(100%, 740px)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <Link className="brand" href="/">
-          <span className="brand-mark">c</span>careernova<span className="brand-ai">AI</span>
-        </Link>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <Link className="brand" href="/">
+            <span className="brand-mark">c</span>careernova<span className="brand-ai">AI</span>
+          </Link>
+          <Link href="/" className="home-back-btn" aria-label="Home">
+            <span aria-hidden="true">🏠</span>
+            <span>Home</span>
+          </Link>
+        </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <ThemeToggle compact />
           <LanguageSwitcher compact />
@@ -312,9 +318,17 @@ export default function Onboarding() {
             </div>
           </div>
 
-          <p className="onboard-lede" style={{ marginTop: 12 }}>
-            We generated your personalized Career Score, matched remote jobs, priority skills, recommended courses, and 30/90-day milestones.
-          </p>
+          <div className="landing-journey-strip" style={{ marginTop: 12 }}>
+            <span className="done">🏠 Beginner Camp</span>
+            <i>→</i>
+            <span className="active">⚔️ Skill Forest</span>
+            <i>→</i>
+            <span>🚀 Launch Pad</span>
+            <i>→</i>
+            <span>💼 Interview Arena</span>
+            <i>→</i>
+            <span>👑 Dream Job</span>
+          </div>
 
           <div style={{ display: "grid", gap: 14, marginTop: 12 }}>
             <div style={{ padding: 14, borderRadius: 12, border: "1px solid var(--border-accent)", background: "var(--glass-tint)" }}>
@@ -418,7 +432,7 @@ export default function Onboarding() {
             </div>
           </div>
           <p className="onboard-lede">
-            Get your Career Score, matched remote jobs, skill gaps, courses, and 30/90-day roadmap without filling out endless forms.
+            🎯 Instant Career Score · 🗺️ 5-Stage Quest Map · 🎬 Courses &amp; Remote Jobs
           </p>
 
           <div className="memory-filter-tabs" role="tablist" aria-label="Onboarding mode" style={{ marginBottom: 18 }}>

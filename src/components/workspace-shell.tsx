@@ -84,11 +84,11 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             <Link
               href={pathname === "/dashboard" ? "/" : "/dashboard"}
               className="home-back-btn"
-              aria-label="Back to Home"
-              title={pathname === "/dashboard" ? "Landing home" : "Back to Dashboard Home"}
+              aria-label="Home"
+              title={pathname === "/dashboard" ? "Landing Home" : "Dashboard Home"}
             >
               <span aria-hidden="true">🏠</span>
-              <span>Back to Home</span>
+              <span>Home</span>
             </Link>
             <div className="workspace-topbar-crumb">
               CAREERNOVA <span>›</span> <span>{routeLabel}</span>
