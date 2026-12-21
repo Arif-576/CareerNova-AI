@@ -196,9 +196,20 @@ export type SkillTreeNode = {
   bundle?: SkillBundle;
 };
 
+export type ScoreBreakdownItem = {
+  key: string;
+  label: string;
+  points: number;
+  maxPoints: number;
+  active: boolean;
+  detail: string;
+};
+
 export type MentorSynthesis = {
   position: {
     careerScore: number;
+    hasScoreData: boolean;
+    scoreBreakdown: ScoreBreakdownItem[];
     stageLabel: string;
     currentRole: string;
     targetRole: string;
@@ -462,20 +473,73 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
     ? Math.round(ctx.goals.reduce((sum, g) => sum + (Number(g.progress) || 0), 0) / ctx.goals.length)
     : 0;
 
-  const baseScore =
-    44 +
-    Math.min(18, skills.length * 3) +
-    Math.min(12, ctx.memories.length * 3) +
-    Math.min(10, ctx.savedJobs.length * 3) +
-    (ctx.latestResumeScore ? Math.round(ctx.latestResumeScore * 0.1) : 0) +
-    (interviewAverage ? Math.round(interviewAverage * 0.08) : 0) +
-    Math.round(avgGoalProgress * 0.06);
-  const careerScore = Math.max(38, Math.min(96, baseScore));
+  const skillsPoints = Math.min(20, skills.length * 4);
+  const resumePoints = ctx.latestResumeScore !== null ? Math.round(Math.min(100, Math.max(0, ctx.latestResumeScore)) * 0.2) : 0;
+  const memoryPoints = Math.min(18, ctx.memories.length * 6);
+  const jobsPoints = Math.min(16, ctx.savedJobs.length * 4);
+  const interviewPoints = interviewAverage !== null ? Math.round(Math.min(100, Math.max(0, interviewAverage)) * 0.14) : 0;
+  const goalPoints = ctx.goals.length > 0 ? Math.min(12, Math.max(2, Math.round(avgGoalProgress * 0.12))) : 0;
 
-  const stageLabel =
-    careerScore >= 80
+  const scoreBreakdown: ScoreBreakdownItem[] = [
+    {
+      key: "skills",
+      label: "Skills",
+      points: skillsPoints,
+      maxPoints: 20,
+      active: skills.length > 0,
+      detail: skills.length ? `${skills.length} skill${skills.length === 1 ? "" : "s"} listed` : "Add skills in Profile",
+    },
+    {
+      key: "resume",
+      label: "Resume",
+      points: resumePoints,
+      maxPoints: 20,
+      active: ctx.latestResumeScore !== null,
+      detail: ctx.latestResumeScore !== null ? `Latest review ${ctx.latestResumeScore}/100` : "Analyze a resume",
+    },
+    {
+      key: "memory",
+      label: "Proof & Projects",
+      points: memoryPoints,
+      maxPoints: 18,
+      active: ctx.memories.length > 0,
+      detail: ctx.memories.length ? `${ctx.memories.length} win${ctx.memories.length === 1 ? "" : "s"} logged` : "Log a project win",
+    },
+    {
+      key: "jobs",
+      label: "Saved Jobs",
+      points: jobsPoints,
+      maxPoints: 16,
+      active: ctx.savedJobs.length > 0,
+      detail: ctx.savedJobs.length ? `${ctx.savedJobs.length} role${ctx.savedJobs.length === 1 ? "" : "s"} tracked` : "Save a target role",
+    },
+    {
+      key: "interviews",
+      label: "Interviews",
+      points: interviewPoints,
+      maxPoints: 14,
+      active: interviewAverage !== null,
+      detail: interviewAverage !== null ? `Avg ${interviewAverage}/100 across ${ctx.interviews.length}` : "Run a practice drill",
+    },
+    {
+      key: "goals",
+      label: "Goals",
+      points: goalPoints,
+      maxPoints: 12,
+      active: ctx.goals.length > 0,
+      detail: ctx.goals.length ? `${avgGoalProgress}% avg progress` : "Set a career goal",
+    },
+  ];
+
+  const hasScoreData = scoreBreakdown.some((item) => item.active);
+  const rawScoreTotal = scoreBreakdown.reduce((sum, item) => sum + item.points, 0);
+  const careerScore = hasScoreData ? Math.min(100, rawScoreTotal) : 0;
+
+  const stageLabel = !hasScoreData
+    ? "Ready to Start"
+    : careerScore >= 78
       ? "Interview-Ready Contender"
-      : careerScore >= 64
+      : careerScore >= 46
         ? "High-Momentum Builder"
         : "Foundation & Proof Sprint";
 
@@ -868,6 +932,8 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       currentRole,
       targetRole,
       bottleneck,
+      hasScoreData,
+      scoreBreakdown,
       activeRolesCount: ctx.savedJobs.length,
       goalsCount: ctx.goals.length,
       memoriesCount: ctx.memories.length,

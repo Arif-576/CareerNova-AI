@@ -158,3 +158,51 @@ test("buildMentorSynthesis prioritizes recurring job fit gaps, roadmap milestone
   assert.ok(bundle.estimatedTime.length > 2);
   assert.ok(bundle.hiringImpact.includes("%"));
 });
+
+test("buildMentorSynthesis reports honest empty score state when workspace has no activity data", () => {
+  const emptyCtx: MentorContextSnapshot = {
+    profile: null,
+    goals: [],
+    savedJobs: [],
+    roadmaps: [],
+    interviews: [],
+    memories: [],
+    contactsCount: 0,
+    activeOffer: null,
+    latestResumeScore: null,
+  };
+
+  const synthesis = buildMentorSynthesis(emptyCtx);
+  assert.equal(synthesis.position.hasScoreData, false);
+  assert.equal(synthesis.position.careerScore, 0);
+  assert.equal(synthesis.position.scoreBreakdown.length, 6);
+  assert.equal(
+    synthesis.position.scoreBreakdown.reduce((sum, item) => sum + item.points, 0),
+    0,
+  );
+  assert.equal(
+    synthesis.position.scoreBreakdown.reduce((sum, item) => sum + item.maxPoints, 0),
+    100,
+  );
+});
+
+test("buildMentorSynthesis scoreBreakdown sums exactly to careerScore for populated profiles", () => {
+  const populatedCtx: MentorContextSnapshot = {
+    profile: { display_name: "Arif", skills: ["React", "TypeScript", "SQL"] },
+    goals: [{ id: "g1", title: "Target frontend role", progress: 50 }],
+    savedJobs: [{ id: "j1", company: "Nova Corp", role_title: "Frontend Engineer" }],
+    roadmaps: [],
+    interviews: [{ id: "i1", evaluation: { confidence: 80, clarity: 80, relevance: 80 } }],
+    memories: [{ id: "m1", title: "Built dashboard" }],
+    contactsCount: 0,
+    activeOffer: null,
+    latestResumeScore: 75,
+  };
+
+  const synthesis = buildMentorSynthesis(populatedCtx);
+  assert.equal(synthesis.position.hasScoreData, true);
+  const sum = synthesis.position.scoreBreakdown.reduce((total, item) => total + item.points, 0);
+  assert.equal(synthesis.position.careerScore, sum);
+  assert.ok(synthesis.position.scoreBreakdown.every((item) => item.active));
+});
+

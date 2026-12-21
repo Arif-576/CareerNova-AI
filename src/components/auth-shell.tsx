@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Check, Compass, ShieldCheck, Target, TrendingUp } from "lucide-react";
+import { CareerNovaLogo } from "@/components/careernova-logo";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { useLanguage } from "@/components/language-provider";
 import { ThemeToggle } from "@/components/theme-provider";
@@ -39,9 +40,8 @@ export function AuthShell({
       <section className="auth-showcase" aria-label="About CareerNova AI">
         <div className="auth-showcase-inner">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-            <Link className="brand" href="/">
-              <span className="brand-mark">c</span>careernova
-              <span className="brand-ai">AI</span>
+            <Link className="brand" href="/" aria-label="CareerNova AI Home">
+              <CareerNovaLogo size={32} />
             </Link>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <Link href="/" className="home-back-btn" aria-label="Home">
@@ -89,9 +89,8 @@ export function AuthShell({
           style={{ width: "100%", maxWidth: 430, position: "sticky", top: 10, zIndex: 20 }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <Link href="/" className="home-back-btn" aria-label="Home">
-              <span aria-hidden="true">🏠</span>
-              <span>Home</span>
+            <Link className="brand" href="/" aria-label="CareerNova AI Home">
+              <CareerNovaLogo size={26} />
             </Link>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <ThemeToggle compact />

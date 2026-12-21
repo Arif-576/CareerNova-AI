@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowDown,
   ArrowRight,
   Award,
   BookOpen,
@@ -20,6 +19,11 @@ import {
   Trophy,
   Zap,
 } from "lucide-react";
+import islandFoundationsImg from "@/assets/images/island_foundations_1797860467472.jpg";
+import islandSkillsImg from "@/assets/images/island_skills_1797860467725.jpg";
+import islandProjectsImg from "@/assets/images/island_projects_1797860468837.jpg";
+import islandInterviewImg from "@/assets/images/island_interview_1797860470361.jpg";
+import islandKingdomImg from "@/assets/images/island_kingdom_1797860471010.jpg";
 import { CourseThumbnailVideo } from "@/components/course-thumbnail";
 import type {
   DailyQuest,
@@ -33,6 +37,14 @@ import type {
 
 const STREAK_KEY = "careernova_daily_streak_v1";
 const QUESTS_KEY = "careernova_claimed_quests_v1";
+
+const ISLAND_ART: Record<number, { src: string; alt: string; label: string }> = {
+  1: { src: islandFoundationsImg.src, alt: "Foundations floating island", label: "Foundations" },
+  2: { src: islandSkillsImg.src, alt: "Skill Development camp floating island", label: "Skill Development" },
+  3: { src: islandProjectsImg.src, alt: "Projects launch floating island", label: "Projects" },
+  4: { src: islandInterviewImg.src, alt: "Interview Prep crystal floating island", label: "Interview Prep" },
+  5: { src: islandKingdomImg.src, alt: "Dream Job castle floating island", label: "Dream Job" },
+};
 
 export function LandmarkIllustration({
   level,
@@ -285,6 +297,9 @@ export function LevelProgressionMap({
 }) {
   const [claimedIds, setClaimedIds] = useState<Record<number, boolean>>({});
   const [claimedQuests, setClaimedQuests] = useState<Record<string, boolean>>({});
+  const [selectedLevel, setSelectedLevel] = useState<number>(
+    () => levels.find((l) => l.status === "active")?.level || levels[0]?.level || 1,
+  );
   const [notice, setNotice] = useState("");
   const [clientStreak, setClientStreak] = useState(streakDays);
 
@@ -347,42 +362,43 @@ export function LevelProgressionMap({
     }
   }
 
+  const activeNode = levels.find((l) => l.level === selectedLevel) || levels[0];
+  const activeDone = activeNode ? activeNode.status === "completed" || Boolean(claimedIds[activeNode.level]) : false;
+
   return (
-    <section className="panel progression-panel" aria-label="Career journey map and XP progression">
-      <div className="xp-banner">
-        <div className="xp-rank-block">
-          <div className="xp-level-orb" aria-hidden="true">
-            <Trophy size={18} />
-          </div>
-          <div>
-            <div className="xp-eyebrow">
-              LEVEL {level} · {levelTitle.toUpperCase()}
+    <section className="island-roadmap-panel" aria-label="Floating-island career roadmap and XP progression">
+      <div className="island-roadmap-head">
+        <div>
+          <h2>
+            <span aria-hidden="true">🚀</span> Your Career <span>Roadmap</span>
+          </h2>
+          <div className="xp-bar-wrap" style={{ marginTop: 6 }}>
+            <span className="xp-eyebrow" style={{ margin: 0 }}>
+              LVL {level} · {levelTitle.toUpperCase()}
+            </span>
+            <div
+              className="xp-bar-track"
+              role="progressbar"
+              aria-valuenow={displayPct || levelProgressPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              style={{ width: "min(180px, 44vw)" }}
+            >
+              <i className="xp-bar-fill" style={{ width: `${displayPct || levelProgressPct}%` }} />
             </div>
-            <div className="xp-bar-wrap">
-              <div
-                className="xp-bar-track"
-                role="progressbar"
-                aria-valuenow={displayPct || levelProgressPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <i className="xp-bar-fill" style={{ width: `${displayPct || levelProgressPct}%` }} />
-              </div>
-              <span className="xp-tabular">
-                {displayXp} / {nextLevelXp} XP
-              </span>
-            </div>
+            <span className="xp-tabular">
+              {displayXp} / {nextLevelXp} XP
+            </span>
           </div>
         </div>
 
         <div className="gamify-pills-row">
           <div className="streak-chip" title="Daily CareerNova streak">
             <Flame size={14} />
-            <span className="xp-tabular">{clientStreak}-day streak</span>
+            <span className="xp-tabular">Day {clientStreak} Streak</span>
           </div>
-
           {!compact &&
-            badges.slice(0, 4).map((b) => (
+            badges.slice(0, 3).map((b) => (
               <div key={b.id} className={`badge-item ${b.earned ? "earned achievement-pop" : "locked"}`} title={b.hint}>
                 <Award size={14} />
                 <span>{b.title}</span>
@@ -392,77 +408,137 @@ export function LevelProgressionMap({
       </div>
 
       {notice && (
-        <div className="celebration-toast achievement-pop" role="status" style={{ marginTop: 10 }}>
+        <div className="celebration-toast achievement-pop" role="status" style={{ marginTop: 6 }}>
           <Sparkles size={14} /> {notice}
         </div>
       )}
 
-      {/* Visual Game Journey Map: 🏠 Beginner Camp -> ⚔️ Skill Forest -> 🚀 Project Launch Pad -> 💼 Interview Arena -> 👑 Dream Job Kingdom */}
-      <div
-        className={`journey-map-track ${vertical ? "vertical" : ""}`}
-        role="list"
-        aria-label="Visual career journey roadmap"
-      >
-        {levels.map((node, idx) => {
-          const isCompleted = node.status === "completed" || Boolean(claimedIds[node.level]);
-          const isActive = !isCompleted && node.status === "active";
-          const stateClass = isCompleted ? "completed" : isActive ? "active" : "locked";
-          const stateLabel = isCompleted ? "Cleared" : isActive ? "Active Quest" : "Locked";
+      {/* Illustrated Floating-Island 5-Level Career Journey */}
+      <div className="island-stage-wrap">
+        <div
+          className={`island-journey-grid ${vertical ? "vertical" : ""}`}
+          role="list"
+          aria-label="Floating-island career roadmap levels"
+        >
+          {!vertical && (
+            <svg
+              className="island-connector-svg"
+              viewBox="0 0 800 72"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M40 44 Q140 8 220 44"
+                fill="none"
+                stroke="#10b981"
+                strokeWidth="2.5"
+                strokeDasharray="6 6"
+                strokeLinecap="round"
+                opacity="0.72"
+              />
+              <path
+                d="M220 44 Q310 68 400 42"
+                fill="none"
+                stroke="#4f7cff"
+                strokeWidth="2.5"
+                strokeDasharray="6 6"
+                strokeLinecap="round"
+                opacity="0.58"
+              />
+              <path
+                d="M400 42 Q495 10 580 42"
+                fill="none"
+                stroke="#8b5cf6"
+                strokeWidth="2.5"
+                strokeDasharray="6 6"
+                strokeLinecap="round"
+                opacity="0.52"
+              />
+              <path
+                d="M580 42 Q675 6 760 40"
+                fill="none"
+                stroke="#a855f7"
+                strokeWidth="2.5"
+                strokeDasharray="6 6"
+                strokeLinecap="round"
+                opacity="0.55"
+              />
+            </svg>
+          )}
 
-          return (
-            <div className={`journey-segment ${vertical ? "vertical" : ""}`} key={node.level} role="listitem">
-              <div className={`journey-landmark ${stateClass}`}>
-                <LandmarkIllustration level={node.level} stateClass={stateClass} />
+          {levels.map((node) => {
+            const isCompleted = node.status === "completed" || Boolean(claimedIds[node.level]);
+            const isActive = !isCompleted && node.status === "active";
+            const stateClass = isCompleted ? "completed" : isActive ? "active" : "locked";
+            const isSelected = selectedLevel === node.level;
+            const art = ISLAND_ART[node.level] || ISLAND_ART[1];
 
-                <div className="journey-landmark-top">
-                  <button
-                    type="button"
-                    className={`journey-emoji-orb ${stateClass}`}
-                    onClick={() => toggleLevelNode(node)}
-                    aria-label={`Toggle ${node.landmark}: ${node.title}`}
-                    aria-pressed={isCompleted}
-                  >
-                    <span aria-hidden="true">{node.emoji}</span>
-                    <span className="journey-state-badge">
-                      {isCompleted ? <Check size={10} /> : isActive ? <Play size={9} fill="currentColor" /> : <Lock size={9} />}
-                    </span>
-                  </button>
-                  <div className="level-node-meta">
-                    <span>LVL {node.level}</span>
-                    <span>·</span>
-                    <span style={{ color: isCompleted ? "var(--emerald)" : "var(--blue)" }}>+{node.xpReward} XP</span>
-                  </div>
+            return (
+              <button
+                key={node.level}
+                type="button"
+                role="listitem"
+                onClick={() => setSelectedLevel(node.level)}
+                className={`island-node-btn ${stateClass} ${isSelected ? "selected" : ""}`}
+                aria-label={`Level ${node.level}: ${art.label} (${stateClass})`}
+                aria-pressed={isSelected}
+              >
+                <div className="island-art-frame">
+                  <img
+                    src={art.src}
+                    alt={art.alt}
+                    className="island-art-img"
+                    referrerPolicy="no-referrer"
+                  />
+                  <span className={`island-badge-dot ${stateClass}`} aria-hidden="true">
+                    {isCompleted ? (
+                      <Check size={13} strokeWidth={3} />
+                    ) : isActive ? (
+                      <Play size={11} fill="currentColor" />
+                    ) : (
+                      <Lock size={11} />
+                    )}
+                  </span>
                 </div>
-
-                <div className="journey-landmark-name">
-                  {node.emoji} {node.landmark}
-                </div>
-                <h3>{node.title}</h3>
-                <p>{node.subtitle}</p>
-
-                <div className="journey-reward-row">
-                  <Trophy size={11} />
-                  <span>Reward: {node.rewardBadge}</span>
-                </div>
-
-                <div className="level-node-foot">
-                  <span className={`level-status-text ${stateClass}`}>{stateLabel}</span>
-                  <Link href={node.href} className="quiet-link" style={{ fontSize: 12 }}>
-                    {isCompleted ? "Replay" : "Start"} <ArrowRight size={12} />
-                  </Link>
-                </div>
-              </div>
-
-              {idx < levels.length - 1 && (
-                <div className={`journey-connector ${isCompleted ? "completed" : ""} ${vertical ? "vertical" : ""}`} aria-hidden="true">
-                  <span className="journey-path-line" />
-                  {vertical ? <ArrowDown size={15} /> : <ArrowRight size={14} />}
-                </div>
-              )}
-            </div>
-          );
-        })}
+                <span className="island-level-title">Level {node.level}</span>
+                <span className="island-level-sub">{art.label}</span>
+                <span className="island-xp-tag">+{node.xpReward} XP</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      {/* Selected Floating Island Inspector */}
+      {activeNode && (
+        <div className="island-inspector">
+          <div className="island-inspector-copy">
+            <h3>
+              {activeNode.emoji} Level {activeNode.level}: {activeNode.title}
+            </h3>
+            <p>
+              {activeNode.landmark} · {activeNode.subtitle} · Reward: <strong>{activeNode.rewardBadge}</strong>
+            </p>
+          </div>
+          <div className="island-inspector-actions">
+            <button
+              type="button"
+              className="show-more-btn"
+              onClick={() => toggleLevelNode(activeNode)}
+              aria-pressed={activeDone}
+            >
+              <Check size={13} /> {activeDone ? "Completed" : `Claim +${activeNode.xpReward} XP`}
+            </button>
+            <Link
+              href={activeNode.href}
+              className="button button-primary"
+              style={{ minHeight: 36, padding: "0 14px", fontSize: 12.5 }}
+            >
+              {activeDone ? "Review Level" : "Start Mission"} <ArrowRight size={13} />
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Quests & Rewards System */}
       {!compact && (quests.length > 0 || rewards.length > 0 || weeklyChallenge) && (

@@ -22,6 +22,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { CareerNovaLogo } from "@/components/careernova-logo";
 import { useLanguage } from "@/components/language-provider";
 import { NovaAvatar } from "@/components/nova-avatar";
 import type { TranslationKey } from "@/lib/i18n";
@@ -97,8 +98,8 @@ export function Sidebar({ open: controlledOpen, onClose }: { open?: boolean; onC
     <>
       {open && <button className="sidebar-scrim" aria-label="Close navigation" onClick={close} />}
       <aside id="workspace-sidebar" className={`sidebar ${open ? "sidebar-open" : ""}`}>
-        <Link href="/dashboard" className="brand side-brand" onClick={close}>
-          <span className="brand-mark">c</span>careernova<span className="brand-ai">AI</span>
+        <Link href="/dashboard" className="brand side-brand" onClick={close} aria-label="CareerNova AI Home">
+          <CareerNovaLogo size={30} />
         </Link>
         <button className="sidebar-close" onClick={close} aria-label="Close navigation">
           <X size={16} />

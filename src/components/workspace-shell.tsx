@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Menu, Search, UserRound, X } from "lucide-react";
+import { BookOpen, BriefcaseBusiness, Home, Menu, Search, Sparkles, UserRound, X } from "lucide-react";
+import { CareerNovaLogo } from "@/components/careernova-logo";
 import { Sidebar } from "@/components/sidebar";
 import { ProductAnalytics } from "@/components/product-analytics";
 import { CommandPalette } from "@/components/command-palette";
@@ -81,6 +82,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             >
               {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
+            <Link href="/dashboard" className="topbar-mobile-brand" aria-label="CareerNova AI">
+              <CareerNovaLogo size={26} iconOnly />
+            </Link>
             <Link
               href={pathname === "/dashboard" ? "/" : "/dashboard"}
               className="home-back-btn"
@@ -91,7 +95,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               <span>Home</span>
             </Link>
             <div className="workspace-topbar-crumb">
-              CAREERNOVA <span>›</span> <span>{routeLabel}</span>
+              CAREERNOVA AI <span>›</span> <span>{routeLabel}</span>
             </div>
           </div>
 
@@ -117,6 +121,28 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         </header>
         {children}
       </main>
+      <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
+        <Link href="/dashboard" className={pathname === "/dashboard" ? "active" : ""}>
+          <Home size={18} />
+          <span>Home</span>
+        </Link>
+        <Link href="/applications" className={pathname === "/applications" ? "active" : ""}>
+          <BriefcaseBusiness size={18} />
+          <span>Jobs</span>
+        </Link>
+        <Link href="/learning" className={pathname === "/learning" ? "active" : ""}>
+          <BookOpen size={18} />
+          <span>Learn</span>
+        </Link>
+        <Link href="/career" className={pathname === "/career" || pathname === "/roadmap" ? "active" : ""}>
+          <Sparkles size={18} />
+          <span>AI</span>
+        </Link>
+        <Link href="/profile" className={pathname === "/profile" ? "active" : ""}>
+          <UserRound size={18} />
+          <span>Profile</span>
+        </Link>
+      </nav>
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
     </div>
   );

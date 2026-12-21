@@ -9,18 +9,20 @@ import {
   BriefcaseBusiness,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
+  Clock3,
+  Flame,
   FolderGit2,
+  Info,
   Link2,
   LoaderCircle,
-  Map,
-  Mic2,
+  Play,
   Sparkles,
+  TrendingUp,
 } from "lucide-react";
+import nextMissionRocketImg from "@/assets/images/next_mission_rocket_1797860469293.jpg";
 import { CourseThumbnailVideo } from "@/components/course-thumbnail";
 import { useLanguage } from "@/components/language-provider";
-import { NovaAvatar } from "@/components/nova-avatar";
 import { LevelProgressionMap, VisualSkillTree } from "@/components/visual-progression";
 import type { MentorSynthesis } from "@/lib/mentor-context";
 
@@ -69,6 +71,7 @@ export function DashboardData() {
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
   const [error, setError] = useState("");
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const [showMoreBrief, setShowMoreBrief] = useState(false);
   const [showAllActions, setShowAllActions] = useState(false);
   const [playingTopVideo, setPlayingTopVideo] = useState(false);
@@ -133,9 +136,12 @@ export function DashboardData() {
   if (error) {
     return (
       <div className="page-wrap">
-        <header className="topbar" />
         <p className="form-error">We could not load your dashboard. Please try again.</p>
-        <button className="button button-primary" onClick={() => location.reload()} style={{ minHeight: 40, padding: "0 16px", marginTop: 10 }}>
+        <button
+          className="button button-primary"
+          onClick={() => location.reload()}
+          style={{ minHeight: 40, padding: "0 16px", marginTop: 10 }}
+        >
           Try again
         </button>
       </div>
@@ -145,7 +151,6 @@ export function DashboardData() {
   if (!d) {
     return (
       <div className="page-wrap">
-        <header className="topbar" />
         <div className="dashboard-skeleton" aria-label="Loading dashboard" aria-busy="true">
           <i />
           <i />
@@ -159,20 +164,22 @@ export function DashboardData() {
   }
 
   const name = d.profile?.display_name?.split(" ")[0] || "there";
-  const careerScoreMetric = d.metrics[0];
-  const interviewMetric = d.metrics[3];
   const savedJobs = d.savedJobs || [];
+  const matches = d.matches || [];
   const completedLearning = d.completedLearning || [];
   const synthesis = d.mentorSynthesis;
   const position = brief?.position || synthesis?.position;
-  const topSkill = brief?.topSkill || synthesis?.topSkill || "TypeScript";
+  const hasScoreData = position?.hasScoreData ?? false;
+  const scoreBreakdown = position?.scoreBreakdown || [];
+  const overallScore = hasScoreData ? (position?.careerScore ?? 0) : 0;
+
+  const topSkill = brief?.topSkill || synthesis?.topSkill || "your next skill";
   const topCourse = brief?.topCourse || synthesis?.topCourse;
   const topJob = brief?.topJob || synthesis?.topJob;
   const analysisSteps = brief?.analysisSteps || synthesis?.analysisSteps || [];
   const recommendations = brief?.recommendations || synthesis?.recommendations || [];
   const gamification = brief?.gamification || synthesis?.gamification;
   const skillTree = brief?.skillTree || synthesis?.skillTree;
-  const overallScore = position?.careerScore ?? careerScoreMetric?.score ?? 0;
 
   const primaryBundle =
     synthesis?.skillBundles?.[0] ||
@@ -197,169 +204,224 @@ export function DashboardData() {
           },
           bestProject: topCourse.recommendedProject,
           estimatedTime: topCourse.duration,
-          hiringImpact: `+18% match across ${position?.targetRole || "target"} openings`,
+          hiringImpact: `Closes ${topSkill} gap for ${position?.targetRole || "target roles"}`,
           href: `/learning?q=${encodeURIComponent(topSkill)}`,
         }
       : null);
 
-  const primaryActionTitle =
-    topCourse ? `Unlock ${topSkill}: ${topCourse.title}` : brief?.nextAction || `Unlock ${topSkill}`;
-  const timeNeededLine = topCourse?.duration.split("·")[0]?.trim() || brief?.timeRequired || "4 hrs · Week 1";
+  const primaryActionTitle = topCourse
+    ? `Learn ${topSkill}: ${topCourse.title}`
+    : brief?.nextAction || `Complete your ${topSkill} mission`;
+  const timeNeededLine = topCourse?.duration.split("·")[0]?.trim() || brief?.timeRequired || "30–45 mins";
   const impactLine =
-    primaryBundle?.hiringImpact ||
-    `Raises match score toward 85%+ for ${topJob?.title || position?.targetRole || "target roles"}`;
+    primaryBundle?.hiringImpact || `Aligns skills toward ${topJob?.title || position?.targetRole || "target roles"}`;
   const whyLine =
-    recommendations[0]?.why || `Closes your #1 gap (${topSkill}) for ${position?.targetRole || "your target role"}.`;
+    recommendations[0]?.why || `Closes your #1 skill gap (${topSkill}) for ${position?.targetRole || "your target role"}.`;
+
+  const recommendedJobsList = savedJobs.length
+    ? savedJobs.slice(0, 3).map((j) => ({
+        id: j.id,
+        title: j.role_title,
+        company: j.company,
+        location: j.location || "Remote",
+        statusLabel: j.status,
+        href: `/applications?focus=${j.id}`,
+      }))
+    : matches.length
+      ? matches.slice(0, 3).map((m: any, idx: number) => ({
+          id: m.id || `m-${idx}`,
+          title: m.title || m.role_title || "Matched Role",
+          company: m.company || "Featured Company",
+          location: m.location || "Remote",
+          statusLabel: typeof m.matchScore === "number" ? `${m.matchScore}% fit` : "Recommended",
+          href: "/applications?discover=1",
+        }))
+      : [];
 
   return (
     <div className="page-wrap">
-      <header className="topbar">
-        <div className="crumb">
-          YOUR SPACE <ChevronRight size={13} /> {t("nav.overview").toUpperCase()}
+      {/* Command Center Welcome Header */}
+      <header className="cc-header">
+        <div className="cc-welcome">
+          <h1>
+            Welcome back, <span>{name}</span>!
+          </h1>
+          <p>Let&apos;s move you closer to your dream career.</p>
         </div>
-        <div className="top-actions">
-          <Link className="icon-button" href="/profile" aria-label="Profile settings">
-            ◌
+        <div className="cc-header-right">
+          {gamification && (
+            <div className="cc-streak-badge" title="Active workspace streak">
+              <Flame size={15} color="#fb923c" />
+              <span className="xp-tabular">Day {gamification.streakDays} Streak</span>
+            </div>
+          )}
+          <Link href="/career" className="button button-secondary" style={{ height: 38, fontSize: 13 }}>
+            <Sparkles size={14} color="var(--violet)" /> Ask Nova AI
           </Link>
-          <div className="top-avatar">{name[0]?.toUpperCase()}</div>
         </div>
       </header>
 
-      {/* 1. 3-Second Visual Hero: 🎯 Next Mission / ⏱ Time Needed / 📈 Hiring Impact / ▶ Start Now */}
-      <section className="command-hero" aria-label="AI Career Command Center">
-        <div className="command-hero-grid">
-          <div>
-            <div className="command-mentor-row">
-              <NovaAvatar size={46} alt="Nova AI Career Mentor" />
-              <div>
-                <div className="eyebrow">
-                  <Sparkles size={12} /> {t("dash.welcomeBack").toUpperCase()}, {name.toUpperCase()}
-                </div>
-                <h1>{position?.targetRole || "Your AI Career Game"}</h1>
-              </div>
-            </div>
-
-            <div className="command-brief-box">
-              <div className="ai-compact-lines">
-                <p>
-                  <strong>🎯 Next Mission:</strong> {primaryActionTitle}
-                </p>
-                <p>
-                  <strong>⏱ Time Needed:</strong> {timeNeededLine}
-                </p>
-                <p>
-                  <strong>📈 Hiring Impact:</strong> {impactLine}
-                </p>
-              </div>
-
-              <div className="ai-action-row">
-                <Link
-                  className="button button-primary"
-                  href={brief?.href || `/learning?q=${encodeURIComponent(topSkill)}`}
-                  style={{ minHeight: 40, padding: "0 16px", fontSize: 13 }}
-                >
-                  ▶ Start Now
-                </Link>
-                <button
-                  type="button"
-                  className="show-more-btn"
-                  onClick={() => setShowMoreBrief((v) => !v)}
-                  aria-expanded={showMoreBrief}
-                >
-                  {showMoreBrief ? (
-                    <>
-                      Show Less <ChevronUp size={14} />
-                    </>
-                  ) : (
-                    <>
-                      Show More <ChevronDown size={14} />
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {showMoreBrief && (
-                <div className="ai-expanded-box">
-                  <div className="ai-expanded-meta">
-                    <span>Why: {whyLine}</span>
+      {/* Row 1: Honest Career Score Donut Card + Next Mission Rocket Card */}
+      <section className="cc-top-grid" aria-label="Career Score and Next Mission">
+        {/* Career Score Card (Strict real workspace data only) */}
+        <article className="cc-card cc-score-card">
+          <div className="cc-score-main">
+            <div>
+              <div className="cc-score-kicker">{t("dash.careerScore")}</div>
+              {hasScoreData ? (
+                <>
+                  <div className="cc-score-big">
+                    {overallScore}
+                    <span>/100</span>
                   </div>
-                  {(brief?.confidenceLevel || synthesis?.confidenceLevel) && (
-                    <div className="ai-expanded-meta">
-                      <span>Confidence: {brief?.confidenceLevel || synthesis?.confidenceLevel}</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                    <span className="hl-score-delta" style={{ marginTop: 0 }}>
+                      <TrendingUp size={12} /> {position?.stageLabel || "Workspace Progress"}
+                    </span>
+                    <button
+                      type="button"
+                      className="show-more-btn"
+                      style={{ minHeight: 26, padding: "0 9px", fontSize: 11.5 }}
+                      onClick={() => setShowBreakdown((v) => !v)}
+                      aria-expanded={showBreakdown}
+                    >
+                      {showBreakdown ? "Hide breakdown" : "What contributes?"}
+                      {showBreakdown ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="cc-score-big" style={{ fontSize: 28, letterSpacing: "-0.8px" }}>
+                    No data yet
+                  </div>
+                  <p className="cc-score-empty-note" style={{ marginTop: 8, marginBottom: 8 }}>
+                    Add your skills, analyze a resume, or save a target job to calculate your real workspace score.
+                  </p>
+                  <Link
+                    href="/onboarding"
+                    className="button button-primary"
+                    style={{ minHeight: 36, padding: "0 14px", fontSize: 12.5 }}
+                  >
+                    Set up profile <ArrowRight size={13} />
+                  </Link>
+                </>
+              )}
+            </div>
+
+            <div
+              className={`cc-score-ring-lg ${hasScoreData ? "" : "empty"}`}
+              style={{ "--pct": `${Math.max(0, Math.min(overallScore, 100))}%` } as React.CSSProperties}
+              role="img"
+              aria-label={hasScoreData ? `Career Score ${overallScore} out of 100` : "Career Score empty — no data yet"}
+            >
+              <span>{hasScoreData ? `${overallScore}%` : "—"}</span>
+            </div>
+          </div>
+
+          {hasScoreData && showBreakdown && scoreBreakdown.length > 0 && (
+            <div className="cc-breakdown-grid" aria-label="Career Score contributors">
+              {scoreBreakdown.map((item) => {
+                const pct = Math.round((item.points / Math.max(1, item.maxPoints)) * 100);
+                return (
+                  <div className="cc-breakdown-item" key={item.key}>
+                    <div className="cc-breakdown-row">
+                      <span>{item.label}</span>
+                      <b>
+                        {item.points}/{item.maxPoints}
+                      </b>
                     </div>
-                  )}
-                  {analysisSteps.length > 0 && (
-                    <ul className="mentor-steps-list">
-                      {analysisSteps.map((step) => (
-                        <li key={step}>{step}</li>
-                      ))}
-                    </ul>
-                  )}
+                    <div className="cc-breakdown-bar">
+                      <i style={{ width: `${pct}%` }} />
+                    </div>
+                    <small style={{ fontSize: 11, color: "var(--muted)" }}>{item.detail}</small>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <p className="cc-score-disclaimer">
+            <Info size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+            Progress metric calculated solely from your CareerNova workspace activity — not a prediction of employment outcomes.
+          </p>
+        </article>
+
+        {/* Next Mission Card with Rocket Illustration */}
+        <article className="cc-card cc-mission-card">
+          <div className="cc-mission-copy">
+            <div>
+              <div className="cc-score-kicker" style={{ color: "var(--violet)" }}>
+                Next Mission
+              </div>
+              <h2>{primaryActionTitle}</h2>
+            </div>
+
+            <div className="cc-mission-meta">
+              <span>
+                <Clock3 size={14} color="var(--blue)" /> {timeNeededLine}
+              </span>
+              <span style={{ color: "var(--emerald)" }}>
+                <TrendingUp size={14} /> {impactLine}
+              </span>
+            </div>
+
+            {gamification && (
+              <div className="cc-mission-progress">
+                <div className="cc-mission-track" role="progressbar" aria-valuenow={gamification.levelProgressPct} aria-valuemin={0} aria-valuemax={100}>
+                  <i style={{ width: `${gamification.levelProgressPct}%` }} />
                 </div>
-              )}
-            </div>
-          </div>
-
-          <div className="command-side-stack">
-            <div className="command-score-strip">
-              <div>
-                <span className="eyebrow-sm" style={{ color: "var(--blue)" }}>
-                  {t("dash.careerScore").toUpperCase()}
-                </span>
-                <b>
-                  {overallScore || "—"}
-                  <span style={{ fontSize: 14, fontWeight: 500, color: "var(--muted)", marginLeft: 3 }}>/100</span>
-                </b>
-                <small>{gamification ? `Level ${gamification.level} · ${gamification.xp} XP` : position?.stageLabel}</small>
-              </div>
-              <div
-                className="metric-ring rainbow"
-                style={{ width: 66, height: 66, "--progress": `${Math.max(4, Math.min(overallScore, 100))}%` } as React.CSSProperties}
-              >
-                <span style={{ fontSize: 13 }}>{overallScore ? `${overallScore}%` : "·"}</span>
-              </div>
-            </div>
-
-            <form className="command-import-form" onSubmit={(e) => void quickImportRole(e)}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--ink)" }}>
-                <Link2 size={14} color="var(--blue)" /> {t("dash.quickImportTitle")}
-              </div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <input
-                  type="url"
-                  value={quickUrl}
-                  onChange={(e) => setQuickUrl(e.target.value)}
-                  placeholder="https://company.com/careers/role"
-                  aria-label="Paste a job URL to import straight into your tracker"
-                />
-                <button
-                  type="submit"
-                  className="button button-primary"
-                  disabled={importing || !quickUrl.trim()}
-                  style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}
-                >
-                  {importing ? (
-                    <>
-                      <LoaderCircle className="spin" size={14} /> Importing…
-                    </>
-                  ) : (
-                    <>
-                      {t("dash.importBtn")} <ArrowRight size={13} />
-                    </>
-                  )}
-                </button>
-              </div>
-              {importError && (
-                <small role="alert" style={{ color: "var(--rose)", fontSize: 12 }}>
-                  {importError}
+                <small style={{ fontSize: 11.5, color: "var(--muted)", fontWeight: 600 }}>
+                  Level {gamification.level} progress · {gamification.xp} / {gamification.nextLevelXp} XP
                 </small>
-              )}
-            </form>
+              </div>
+            )}
+
+            <div className="ai-action-row" style={{ marginTop: 2 }}>
+              <Link
+                className="button button-primary"
+                href={brief?.href || `/learning?q=${encodeURIComponent(topSkill)}`}
+                style={{ minHeight: 40, padding: "0 18px", fontSize: 13.5 }}
+              >
+                <Play size={14} fill="currentColor" /> Start Now
+              </Link>
+              <button
+                type="button"
+                className="show-more-btn"
+                onClick={() => setShowMoreBrief((v) => !v)}
+                aria-expanded={showMoreBrief}
+              >
+                {showMoreBrief ? "Show Less" : "Why this?"}
+                {showMoreBrief ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+            </div>
+
+            {showMoreBrief && (
+              <div className="ai-expanded-box">
+                <div className="ai-expanded-meta">
+                  <span>{whyLine}</span>
+                </div>
+                {analysisSteps.length > 0 && (
+                  <ul className="mentor-steps-list">
+                    {analysisSteps.slice(0, 4).map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
-        </div>
+
+          <img
+            src={nextMissionRocketImg.src}
+            alt="Launching rocket representing your next career mission"
+            className="cc-rocket-art"
+            referrerPolicy="no-referrer"
+          />
+        </article>
       </section>
 
-      {/* 2. Career Progression Game Map: 🏠 Beginner Camp -> ⚔️ Skill Forest -> 🚀 Project Launch Pad -> 💼 Interview Arena -> 👑 Dream Job Kingdom */}
+      {/* Row 2: Floating-Island 5-Level Career Roadmap */}
       {gamification && (
         <LevelProgressionMap
           xp={gamification.xp}
@@ -376,20 +438,22 @@ export function DashboardData() {
         />
       )}
 
-      {/* 3. Visual Split: Auto-Bundled Top Skill Pack (Video + Course + Project + Time + Impact) + Interactive Skill Tree */}
-      <div className="command-visual-grid">
-        {primaryBundle && (
-          <section className="panel visual-course-panel" aria-label="Auto-bundled skill recommendation">
-            <div className="panel-heading">
-              <div>
-                <h2>Recommended For {topSkill}</h2>
-                <p>Video · Course · Project · Time · Hiring Impact</p>
-              </div>
-              <Link className="quiet-link" href="/learning">
-                All paths <ArrowRight size={13} />
-              </Link>
+      {/* Row 3: Recommended Courses (with Video), Recommended Jobs, Learning Progress */}
+      <section className="cc-triple-grid" aria-label="Recommended Courses, Jobs, and Learning Progress">
+        {/* Recommended Courses */}
+        <article className="cc-card" style={{ display: "grid", gap: 12 }}>
+          <div className="panel-heading">
+            <div>
+              <h2>Recommended for You</h2>
+              <p>Video course &amp; hands-on project</p>
             </div>
-            <div className="visual-course-body">
+            <Link className="quiet-link" href="/learning">
+              All courses <ArrowRight size={13} />
+            </Link>
+          </div>
+
+          {primaryBundle ? (
+            <>
               <CourseThumbnailVideo
                 title={primaryBundle.bestCourse.title}
                 videoTitle={primaryBundle.bestVideo.title}
@@ -401,100 +465,165 @@ export function DashboardData() {
                 thumbnailKey={primaryBundle.bestVideo.thumbnailKey}
                 playing={playingTopVideo}
                 onTogglePlay={setPlayingTopVideo}
+                compact
               />
-
-              <div className="visual-course-details">
-                <h3>{primaryBundle.bestCourse.title}</h3>
+              <div style={{ display: "grid", gap: 6 }}>
+                <b style={{ font: "800 15px Manrope,sans-serif", color: "var(--ink)" }}>
+                  {primaryBundle.bestCourse.title}
+                </b>
                 <div className="visual-meta-line">
                   <span>{primaryBundle.bestCourse.provider}</span>
                   <span aria-hidden="true">·</span>
-                  <span>⏱ {primaryBundle.estimatedTime.split("·")[0]?.trim()}</span>
-                  <span aria-hidden="true">·</span>
                   <span>{primaryBundle.bestCourse.difficulty}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{primaryBundle.estimatedTime.split("·")[0]?.trim()}</span>
                 </div>
                 <div className="visual-project-chip">
-                  <FolderGit2 size={14} color="var(--purple)" />
+                  <FolderGit2 size={14} color="var(--violet)" />
                   <span>
                     <strong>Project:</strong> {primaryBundle.bestProject}
                   </span>
-                </div>
-                <div className="visual-meta-line" style={{ color: "var(--emerald)" }}>
-                  <span>📈 {primaryBundle.hiringImpact}</span>
                 </div>
                 <div className="ai-action-row" style={{ marginTop: 4 }}>
                   <button
                     type="button"
                     className="button button-primary"
                     onClick={() => setPlayingTopVideo((v) => !v)}
-                    style={{ minHeight: 38, padding: "0 14px", fontSize: 13 }}
+                    style={{ minHeight: 36, padding: "0 14px", fontSize: 12.5 }}
                   >
-                    {playingTopVideo ? "Close Player" : "▶ Play Video"}
+                    <Play size={13} fill="currentColor" /> {playingTopVideo ? "Close Player" : "Watch Now"}
                   </button>
-                  <Link className="quiet-link" href={primaryBundle.href}>
-                    Claim +100 XP <ArrowRight size={12} />
+                  <Link href={primaryBundle.href} className="quiet-link" style={{ fontSize: 12.5 }}>
+                    Open track <ArrowRight size={12} />
                   </Link>
                 </div>
               </div>
+            </>
+          ) : (
+            <p className="cc-score-empty-note">Set a target role in Profile to unlock matched video courses.</p>
+          )}
+        </article>
+
+        {/* Recommended Jobs */}
+        <article className="cc-card" style={{ display: "grid", gap: 12, alignContent: "start" }}>
+          <div className="panel-heading">
+            <div>
+              <h2>Recommended Jobs</h2>
+              <p>{savedJobs.length ? `${savedJobs.length} tracked in your pipeline` : "Matched to your skills"}</p>
             </div>
-          </section>
-        )}
-
-        {skillTree && (
-          <VisualSkillTree
-            targetRole={skillTree.targetRole}
-            unlockedCount={skillTree.unlockedCount}
-            totalCount={skillTree.totalCount}
-            nodes={skillTree.nodes}
-          />
-        )}
-      </div>
-
-      {/* 4. Compact 4-Card Workspace Pulse */}
-      <div
-        className="dash-grid"
-        style={{
-          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-          marginTop: 14,
-        }}
-      >
-        <Link href="/applications?discover=1" className="panel panel-interactive pulse-card">
-          <div className="pulse-top">
-            <span>{t("dash.savedJobs")}</span>
-            <BriefcaseBusiness size={16} color="var(--blue)" />
+            <Link className="quiet-link" href="/applications?discover=1">
+              Explore <ArrowRight size={13} />
+            </Link>
           </div>
-          <b>{savedJobs.length || (topJob ? `${topJob.matchScore}% Top Match` : "Explore Jobs")}</b>
-          <small>{savedJobs[0] ? `${savedJobs[0].role_title} · ${savedJobs[0].company}` : topJob ? `${topJob.title} · ${topJob.company}` : "Save roles & run fit check"}</small>
-        </Link>
 
-        <Link href="/career?tab=roadmap" className="panel panel-interactive pulse-card">
-          <div className="pulse-top">
-            <span>{t("dash.roadmapProgress")}</span>
-            <Map size={16} color="var(--emerald)" />
+          {recommendedJobsList.length > 0 ? (
+            <div style={{ display: "grid", gap: 8 }}>
+              {recommendedJobsList.map((job) => (
+                <Link href={job.href} key={job.id} className="cc-job-row">
+                  <div style={{ minWidth: 0 }}>
+                    <b>{job.title}</b>
+                    <small>
+                      {job.company} · {job.location}
+                    </small>
+                  </div>
+                  <span className="cc-job-match">{job.statusLabel}</span>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <div className="cc-score-empty-note">
+              No saved jobs yet. Paste a job URL below or discover roles matching your skills.
+            </div>
+          )}
+
+          <form className="command-import-form" onSubmit={(e) => void quickImportRole(e)} style={{ marginTop: 2 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--ink)" }}>
+              <Link2 size={14} color="var(--blue)" /> {t("dash.quickImportTitle")}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <input
+                type="url"
+                value={quickUrl}
+                onChange={(e) => setQuickUrl(e.target.value)}
+                placeholder="https://company.com/careers/role"
+                aria-label="Paste a job URL to import"
+              />
+              <button
+                type="submit"
+                className="button button-primary"
+                disabled={importing || !quickUrl.trim()}
+                style={{ minHeight: 38, padding: "0 14px", fontSize: 12.5 }}
+              >
+                {importing ? <LoaderCircle className="spin" size={14} /> : t("dash.importBtn")}
+              </button>
+            </div>
+            {importError && (
+              <small role="alert" style={{ color: "var(--rose)", fontSize: 12 }}>
+                {importError}
+              </small>
+            )}
+          </form>
+        </article>
+
+        {/* Learning Progress */}
+        <article className="cc-card" style={{ display: "grid", gap: 12, alignContent: "start" }}>
+          <div className="panel-heading">
+            <div>
+              <h2>Learning Progress</h2>
+              <p>Real completed activity</p>
+            </div>
+            <BookOpen size={16} color="var(--violet)" />
           </div>
-          <b>{gamification ? `Level ${gamification.level} / 5` : d.roadmapProgress?.horizon || "90 Days"}</b>
-          <small>{d.roadmapProgress ? `${d.roadmapProgress.milestoneCount} milestones active` : "Interactive career journey map"}</small>
-        </Link>
 
-        <Link href="/interview" className="panel panel-interactive pulse-card">
-          <div className="pulse-top">
-            <span>{t("dash.interviewReadiness")}</span>
-            <Mic2 size={16} color="var(--amber)" />
+          <div style={{ display: "grid", gap: 6 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, color: "var(--ink)" }}>
+              <span>Completed lessons</span>
+              <span className="xp-tabular">{completedLearning.length}</span>
+            </div>
+            <div className="cc-mission-track" style={{ maxWidth: "100%" }}>
+              <i style={{ width: `${Math.min(100, completedLearning.length * 20)}%` }} />
+            </div>
+            <small style={{ fontSize: 12, color: "var(--muted)" }}>
+              {d.interviewSummary?.sessions
+                ? `${d.interviewSummary.sessions} interview practice round${d.interviewSummary.sessions === 1 ? "" : "s"} logged`
+                : "No interview rounds logged yet"}
+            </small>
           </div>
-          <b>{interviewMetric?.score != null ? `${interviewMetric.score}/100` : "Practice"}</b>
-          <small>{d.interviewSummary?.sessions ? `${d.interviewSummary.sessions} rounds scored` : "Timed voice + STAR scoring"}</small>
-        </Link>
 
-        <Link href="/learning" className="panel panel-interactive pulse-card">
-          <div className="pulse-top">
-            <span>{t("dash.completedLearning")}</span>
-            <BookOpen size={16} color="var(--purple)" />
-          </div>
-          <b>{completedLearning.length ? `${completedLearning.length} Completed` : "+100 XP Ready"}</b>
-          <small>{completedLearning[0] ? completedLearning[0].title : "Watch lesson & earn badge"}</small>
-        </Link>
-      </div>
+          {completedLearning.length > 0 ? (
+            <div className="cc-progress-list">
+              {completedLearning.slice(0, 3).map((item) => (
+                <div className="cc-progress-item" key={item.id}>
+                  <CheckCircle2 size={14} color="var(--emerald)" />
+                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {item.title}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="cc-score-empty-note">
+              Complete your first video lesson to start tracking real learning progress here.
+            </div>
+          )}
 
-      {/* 5. Optional Expanded Action Cards ("Show More") */}
+          <Link href="/learning" className="button button-secondary" style={{ minHeight: 38, fontSize: 12.5 }}>
+            <BriefcaseBusiness size={14} color="var(--blue)" /> Go to Learning Hub
+          </Link>
+        </article>
+      </section>
+
+      {/* Row 4: Interactive Visual Skill Tree */}
+      {skillTree && (
+        <VisualSkillTree
+          targetRole={skillTree.targetRole}
+          unlockedCount={skillTree.unlockedCount}
+          totalCount={skillTree.totalCount}
+          nodes={skillTree.nodes}
+        />
+      )}
+
+      {/* Optional Expanded Nova Action Breakdown */}
       {recommendations.length > 0 && (
         <div className="show-more-section">
           <button

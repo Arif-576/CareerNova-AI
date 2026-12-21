@@ -16,6 +16,7 @@ import {
   Sparkles,
   UploadCloud,
 } from "lucide-react";
+import { CareerNovaLogo } from "@/components/careernova-logo";
 import { CourseThumbnailVideo } from "@/components/course-thumbnail";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { useLanguage } from "@/components/language-provider";
@@ -286,8 +287,8 @@ export default function Onboarding() {
     <div className="onboarding">
       <div style={{ width: "min(100%, 740px)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Link className="brand" href="/">
-            <span className="brand-mark">c</span>careernova<span className="brand-ai">AI</span>
+          <Link className="brand" href="/" aria-label="CareerNova AI Home">
+            <CareerNovaLogo size={30} />
           </Link>
           <Link href="/" className="home-back-btn" aria-label="Home">
             <span aria-hidden="true">🏠</span>
