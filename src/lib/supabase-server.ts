@@ -1,6 +1,14 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  createDatabaseUnavailableError,
+  findUniqueConstraintViolation,
+  isLocalFallbackAllowed,
+  isNetworkOutageError,
+  type StorageMode,
+} from "./data-safety";
 
 type Row = Record<string, unknown>;
 
@@ -18,13 +26,18 @@ type QueryResult<T = unknown> = {
 };
 
 const STORE_PATH = path.join("/tmp", "careernova-local-db.json");
-const FALLBACK_COOLDOWN_MS = 60_000;
+const FALLBACK_COOLDOWN_MS = 30_000;
 
 interface GlobalStoreState {
   tables: Record<string, Row[]>;
   loaded: boolean;
   fallbackUntil: number;
+  lastCheckedUrl: string;
+  dnsOk: boolean | null;
+  dnsCheckedAt: number;
   warnedOnce: boolean;
+  lastMode: StorageMode;
+  lastOutageReason: string | null;
 }
 
 const globalRef = globalThis as typeof globalThis & {
@@ -37,11 +50,16 @@ function getState(): GlobalStoreState {
       tables: {},
       loaded: false,
       fallbackUntil: 0,
+      lastCheckedUrl: "",
+      dnsOk: null,
+      dnsCheckedAt: 0,
       warnedOnce: false,
+      lastMode: "supabase",
+      lastOutageReason: null,
     };
   }
   const state = globalRef.__careernovaSupabaseFallback;
-  if (!state.loaded) {
+  if (isLocalFallbackAllowed() && !state.loaded) {
     state.loaded = true;
     try {
       if (fs.existsSync(STORE_PATH)) {
@@ -52,17 +70,18 @@ function getState(): GlobalStoreState {
         }
       }
     } catch {
-      // Ignore unreadable cache file; continue with in-memory store.
+      // Ignore unreadable cache file in local dev fallback.
     }
   }
   return state;
 }
 
 function persistTables(tables: Record<string, Row[]>) {
+  if (!isLocalFallbackAllowed()) return;
   try {
     fs.writeFileSync(STORE_PATH, JSON.stringify(tables), "utf8");
   } catch {
-    // Ephemeral / read-only filesystem fallback: keep state in memory.
+    // Ephemeral / read-only filesystem fallback in local dev only.
   }
 }
 
@@ -83,71 +102,6 @@ function getSupabaseConfig(): { url: string; key: string } | null {
   } catch {
     return null;
   }
-}
-
-function extractErrorText(err: unknown): string {
-  if (!err) return "";
-  if (typeof err === "string") return err;
-  if (err instanceof Error) {
-    const cause = (err as Error & { cause?: unknown }).cause;
-    return `${err.name} ${err.message} ${extractErrorText(cause)}`.trim();
-  }
-  if (typeof err === "object") {
-    const obj = err as Record<string, unknown>;
-    return [obj.code, obj.message, obj.details, obj.hint, obj.status, obj.statusCode]
-      .filter((v) => v !== undefined && v !== null)
-      .map(String)
-      .join(" ");
-  }
-  return String(err);
-}
-
-function isInfraOrConfigError(err: unknown): boolean {
-  if (!err) return false;
-  const obj = typeof err === "object" ? (err as Record<string, unknown>) : {};
-  const code = typeof obj.code === "string" ? obj.code : "";
-  if (
-    [
-      "42P01", // undefined_table
-      "42703", // undefined_column
-      "PGRST204", // column not found in schema cache
-      "PGRST205", // table not found in schema cache
-      "PGRST301", // invalid JWT / API key
-      "08000",
-      "08003",
-      "08006",
-      "ENOTFOUND",
-      "EAI_AGAIN",
-      "ECONNREFUSED",
-      "ECONNRESET",
-      "ETIMEDOUT",
-      "UND_ERR_CONNECT_TIMEOUT",
-    ].includes(code)
-  ) {
-    return true;
-  }
-  const text = extractErrorText(err).toLowerCase();
-  return (
-    text.includes("enotfound") ||
-    text.includes("eai_again") ||
-    text.includes("econnrefused") ||
-    text.includes("econnreset") ||
-    text.includes("etimedout") ||
-    text.includes("fetch failed") ||
-    text.includes("failed to fetch") ||
-    text.includes("network") ||
-    text.includes("supabase is not configured") ||
-    text.includes("invalid api key") ||
-    text.includes("no api key found") ||
-    text.includes("invalid url") ||
-    text.includes("failed to parse url") ||
-    text.includes("aborted") ||
-    text.includes("timeout") ||
-    text.includes("bad gateway") ||
-    text.includes("service unavailable") ||
-    text.includes("schema cache") ||
-    text.includes("<html")
-  );
 }
 
 function applyDefaults(table: string, row: Row): Row {
@@ -274,6 +228,9 @@ function applyDefaults(table: string, row: Row): Row {
   if (table === "weekly_reports" || table === "roadmaps") {
     return { updated_at: now, ...base };
   }
+  if (table === "roadmap_task_completions") {
+    return { xp_awarded: 0, completed_at: now, ...base };
+  }
   return base;
 }
 
@@ -376,6 +333,7 @@ interface QueryDescriptor {
 
 function executeLocalQuery(q: QueryDescriptor): QueryResult {
   const state = getState();
+  state.lastMode = "local-dev-fallback";
   if (!state.tables[q.table]) state.tables[q.table] = [];
   const rows = state.tables[q.table];
 
@@ -428,17 +386,33 @@ function executeLocalQuery(q: QueryDescriptor): QueryResult {
 
   if (q.op === "insert") {
     const input = Array.isArray(q.payload) ? q.payload : [q.payload];
-    const inserted = input.map((item) => applyDefaults(q.table, clone(item as Row)));
-    rows.push(...inserted);
+    const staged: Row[] = [];
+    for (const rawItem of input) {
+      const candidate = applyDefaults(q.table, clone(rawItem as Row));
+      const violation = findUniqueConstraintViolation(q.table, [...rows, ...staged], candidate);
+      if (violation) {
+        return {
+          data: null,
+          error: {
+            code: "23505",
+            message: `duplicate key value violates unique constraint on (${violation.join(", ")})`,
+          },
+        };
+      }
+      staged.push(candidate);
+    }
+    rows.push(...staged);
     persistTables(state.tables);
-    return formatMutationResult(inserted, q);
+    return formatMutationResult(staged, q);
   }
 
   if (q.op === "upsert") {
     const input = Array.isArray(q.payload) ? q.payload : [q.payload];
     const conflictCols = (
       q.upsertOptions?.onConflict ||
-      (q.table === "profiles" || q.table === "referral_codes" ? "user_id" : "id")
+      (q.table === "profiles" || q.table === "referral_codes" || q.table === "user_preferences"
+        ? "user_id"
+        : "id")
     )
       .split(",")
       .map((s) => s.trim())
@@ -465,6 +439,17 @@ function executeLocalQuery(q: QueryDescriptor): QueryResult {
         }
       } else {
         const created = applyDefaults(q.table, item);
+        const otherViolation = findUniqueConstraintViolation(q.table, rows, created);
+        if (otherViolation) {
+          if (q.upsertOptions?.ignoreDuplicates) continue;
+          return {
+            data: null,
+            error: {
+              code: "23505",
+              message: `duplicate key value violates unique constraint on (${otherViolation.join(", ")})`,
+            },
+          };
+        }
         rows.push(created);
         affected.push(created);
       }
@@ -512,13 +497,112 @@ function formatMutationResult(rows: Row[], q: QueryDescriptor): QueryResult {
   return { data: rows.map((r) => projectRow(r, q.selectColumns)), error: null };
 }
 
+let pendingDnsCheck: Promise<boolean> | null = null;
+
+async function checkSupabaseReachable(state: GlobalStoreState): Promise<boolean> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) return false;
+
+  const now = Date.now();
+  if (state.lastCheckedUrl !== cfg.url) {
+    state.lastCheckedUrl = cfg.url;
+    state.dnsOk = null;
+    state.dnsCheckedAt = 0;
+    state.fallbackUntil = 0;
+    state.warnedOnce = false;
+    state.lastOutageReason = null;
+  }
+
+  if (state.dnsOk !== null && now - state.dnsCheckedAt < FALLBACK_COOLDOWN_MS) {
+    return state.dnsOk;
+  }
+
+  if (pendingDnsCheck) return pendingDnsCheck;
+
+  state.dnsCheckedAt = now;
+  pendingDnsCheck = (async () => {
+    try {
+      const { hostname } = new URL(cfg.url);
+      await dns.lookup(hostname);
+      state.dnsOk = true;
+      state.fallbackUntil = 0;
+      state.lastOutageReason = null;
+      if (state.warnedOnce) {
+        state.warnedOnce = false;
+        console.info("[careernova] Supabase DNS reachable again; using authoritative Supabase database.");
+      }
+      return true;
+    } catch {
+      state.dnsOk = false;
+      recordOutage(state, "Supabase hostname could not be resolved");
+      return false;
+    } finally {
+      pendingDnsCheck = null;
+    }
+  })();
+
+  return pendingDnsCheck;
+}
+
+function recordOutage(state: GlobalStoreState, reason: string) {
+  state.fallbackUntil = Date.now() + FALLBACK_COOLDOWN_MS;
+  state.dnsOk = false;
+  state.lastOutageReason = reason;
+  const fallbackAllowed = isLocalFallbackAllowed();
+  state.lastMode = fallbackAllowed ? "local-dev-fallback" : "unavailable";
+  if (!state.warnedOnce) {
+    state.warnedOnce = true;
+    if (fallbackAllowed) {
+      console.info(`[careernova] ${reason}; using NON-DURABLE local dev fallback store.`);
+    } else {
+      console.error(`[careernova] ${reason}; production database unavailable — refusing temporary local storage.`);
+    }
+  }
+}
+
+function handleUnavailable(state: GlobalStoreState, reason: string, q: QueryDescriptor): QueryResult {
+  recordOutage(state, reason);
+  if (isLocalFallbackAllowed()) {
+    return executeLocalQuery(q);
+  }
+  return {
+    data: null,
+    error: createDatabaseUnavailableError(),
+  };
+}
+
 async function runQuery(
   realClient: SupabaseClient | null,
   q: QueryDescriptor,
 ): Promise<QueryResult> {
   const state = getState();
-  if (!realClient || Date.now() < state.fallbackUntil) {
-    return executeLocalQuery(q);
+  const fallbackAllowed = isLocalFallbackAllowed();
+
+  if (!realClient) {
+    return handleUnavailable(state, "Supabase is not configured", q);
+  }
+
+  // If the configured URL changed since last outage, clear cooldown immediately.
+  const cfg = getSupabaseConfig();
+  if (cfg && state.lastCheckedUrl !== cfg.url) {
+    state.lastCheckedUrl = cfg.url;
+    state.dnsOk = null;
+    state.dnsCheckedAt = 0;
+    state.fallbackUntil = 0;
+    state.warnedOnce = false;
+  }
+
+  if (Date.now() < state.fallbackUntil) {
+    if (fallbackAllowed) return executeLocalQuery(q);
+    state.lastMode = "unavailable";
+    return { data: null, error: createDatabaseUnavailableError() };
+  }
+
+  const reachable = await checkSupabaseReachable(state);
+  if (!reachable) {
+    if (fallbackAllowed) return executeLocalQuery(q);
+    state.lastMode = "unavailable";
+    return { data: null, error: createDatabaseUnavailableError() };
   }
 
   try {
@@ -528,28 +612,20 @@ async function runQuery(
       builder = fn.apply(builder, call.args);
     }
     const result = (await (builder as PromiseLike<QueryResult>)) as QueryResult;
-    if (result?.error && isInfraOrConfigError(result.error)) {
-      activateFallback(state, result.error);
-      return executeLocalQuery(q);
+
+    if (result?.error && isNetworkOutageError(result.error)) {
+      return handleUnavailable(state, "Supabase connection error", q);
     }
+
+    // Authoritative Supabase responded (either success or real DB/schema/constraint error).
+    state.lastMode = "supabase";
+    state.lastOutageReason = null;
     return result;
   } catch (err) {
-    if (isInfraOrConfigError(err)) {
-      activateFallback(state, err);
-      return executeLocalQuery(q);
+    if (isNetworkOutageError(err)) {
+      return handleUnavailable(state, "Supabase request failed", q);
     }
     throw err;
-  }
-}
-
-function activateFallback(state: GlobalStoreState, err: unknown) {
-  state.fallbackUntil = Date.now() + FALLBACK_COOLDOWN_MS;
-  if (!state.warnedOnce) {
-    state.warnedOnce = true;
-    console.warn(
-      "[careernova] Supabase unavailable (DNS/config/schema); using local persistent fallback store.",
-      extractErrorText(err).slice(0, 200),
-    );
   }
 }
 
@@ -735,6 +811,68 @@ function createRealClientIfConfigured(): SupabaseClient | null {
   } catch {
     return null;
   }
+}
+
+export function getCurrentStorageMode(): StorageMode {
+  const state = getState();
+  if (!getSupabaseConfig()) {
+    return isLocalFallbackAllowed() ? "local-dev-fallback" : "unavailable";
+  }
+  return state.lastMode;
+}
+
+export function getStorageStatus(): {
+  mode: StorageMode;
+  durable: boolean;
+  localFallbackAllowed: boolean;
+  configured: boolean;
+} {
+  const configured = Boolean(getSupabaseConfig());
+  const localFallbackAllowed = isLocalFallbackAllowed();
+  const mode = getCurrentStorageMode();
+  return {
+    mode,
+    durable: mode === "supabase",
+    localFallbackAllowed,
+    configured,
+  };
+}
+
+export function resetSupabaseConnectionState() {
+  const state = getState();
+  state.fallbackUntil = 0;
+  state.dnsOk = null;
+  state.dnsCheckedAt = 0;
+  state.lastCheckedUrl = "";
+  state.warnedOnce = false;
+  state.lastOutageReason = null;
+  state.lastMode = getSupabaseConfig()
+    ? "supabase"
+    : isLocalFallbackAllowed()
+      ? "local-dev-fallback"
+      : "unavailable";
+}
+
+export async function checkSupabaseHealth(): Promise<{
+  mode: StorageMode;
+  durable: boolean;
+  configured: boolean;
+}> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) {
+    const mode: StorageMode = isLocalFallbackAllowed() ? "local-dev-fallback" : "unavailable";
+    return { mode, durable: false, configured: false };
+  }
+  const state = getState();
+  state.dnsCheckedAt = 0;
+  const reachable = await checkSupabaseReachable(state);
+  const mode: StorageMode = reachable
+    ? "supabase"
+    : isLocalFallbackAllowed()
+      ? "local-dev-fallback"
+      : "unavailable";
+  state.lastMode = mode;
+  return { mode, durable: mode === "supabase", configured: true };
 }
 
 export function supabaseAdmin(): SupabaseClient {

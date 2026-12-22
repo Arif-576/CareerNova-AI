@@ -1,0 +1,259 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Primitive Helpers ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLang(lang) {
+      return lang is string && lang in ['en', 'ta', 'hi', 'te', 'kn', 'ml'];
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // ---- Entity Validation Blueprints (strict key allowlists & bounds) ----
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'displayName', 'dreamCareer', 'currentRole',
+          'weeklyHours', 'preferredLanguage', 'skills', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId
+        && isBoundedString(data.displayName, 1, 120)
+        && (!('dreamCareer' in data) || isBoundedString(data.dreamCareer, 0, 200))
+        && (!('currentRole' in data) || isBoundedString(data.currentRole, 0, 160))
+        && (!('weeklyHours' in data) || (data.weeklyHours is number && data.weeklyHours >= 1 && data.weeklyHours <= 60))
+        && (!('preferredLanguage' in data) || isValidLang(data.preferredLanguage))
+        && (!('skills' in data) || (data.skills is list && data.skills.size() <= 40 && (data.skills.size() == 0 || data.skills[0] is string)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoadmapProgress(data, userId, taskKey) {
+      return data.keys().hasAll(['userId', 'taskKey', 'level', 'xpAwarded', 'taskTitle', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'taskKey', 'level', 'xpAwarded', 'taskTitle', 'createdAt'])
+        && data.userId is string && data.userId == userId
+        && data.taskKey is string && data.taskKey == taskKey
+        && isBoundedString(data.taskKey, 2, 120)
+        && data.level is number && data.level >= 1 && data.level <= 5
+        && data.xpAwarded is number && data.xpAwarded >= 0 && data.xpAwarded <= 500
+        && isBoundedString(data.taskTitle, 1, 200)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCourseCompletion(data, userId, courseId) {
+      return data.keys().hasAll(['userId', 'courseId', 'title', 'provider', 'xpAwarded', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'courseId', 'title', 'provider', 'xpAwarded', 'createdAt'])
+        && data.userId is string && data.userId == userId
+        && data.courseId is string && data.courseId == courseId
+        && isBoundedString(data.courseId, 2, 120)
+        && isBoundedString(data.title, 2, 200)
+        && isBoundedString(data.provider, 1, 120)
+        && data.xpAwarded is number && data.xpAwarded >= 0 && data.xpAwarded <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGoal(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'category', 'progress', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'category', 'progress', 'status', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId
+        && isBoundedString(data.title, 2, 200)
+        && data.category is string && data.category in ['Get a job', 'Career switch', 'Promotion', 'Start a company', 'Other']
+        && data.progress is number && data.progress >= 0 && data.progress <= 100
+        && data.status is string && data.status in ['active', 'completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCareerMemory(data, userId) {
+      return data.keys().hasAll(['userId', 'category', 'title', 'detail', 'pinned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'category', 'title', 'detail', 'evidence', 'pinned', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId
+        && data.category is string && data.category in ['achievement', 'strength', 'preference', 'story', 'constraint', 'feedback']
+        && isBoundedString(data.title, 2, 160)
+        && isBoundedString(data.detail, 2, 4000)
+        && (!('evidence' in data) || isBoundedString(data.evidence, 0, 2000))
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJobApplication(data, userId) {
+      return data.keys().hasAll(['userId', 'company', 'roleTitle', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'company', 'roleTitle', 'status', 'notes', 'nextAction', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId
+        && isBoundedString(data.company, 1, 120)
+        && isBoundedString(data.roleTitle, 1, 160)
+        && data.status is string && data.status in ['researching', 'ready', 'applied', 'interview', 'offer', 'rejected', 'withdrawn']
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 5000))
+        && (!('nextAction' in data) || isBoundedString(data.nextAction, 0, 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreference(data, userId) {
+      return data.keys().hasAll(['userId', 'preferredLanguage', 'aiTrainingOptOut', 'dailyMentorEmail', 'followUpReminders', 'weeklyReport', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'preferredLanguage', 'aiTrainingOptOut', 'dailyMentorEmail', 'followUpReminders', 'weeklyReport', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId
+        && isValidLang(data.preferredLanguage)
+        && data.aiTrainingOptOut is bool
+        && data.dailyMentorEmail is bool
+        && data.followUpReminders is bool
+        && data.weeklyReport is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /users/{userId} (strict owner-only PII isolation) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'dreamCareer', 'currentRole', 'weeklyHours', 'preferredLanguage', 'skills', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // ---- Immutable Roadmap Task Completions (no duplicate XP) ----
+      match /roadmapProgress/{taskKey} {
+        allow get: if isValidId(userId) && isValidId(taskKey) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(taskKey) && isOwner(userId)
+          && isValidRoadmapProgress(incoming(), userId, taskKey)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(taskKey) && isOwner(userId);
+      }
+
+      // ---- Immutable Course Completions (no duplicate XP) ----
+      match /courseCompletions/{courseId} {
+        allow get: if isValidId(userId) && isValidId(courseId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(courseId) && isOwner(userId)
+          && isValidCourseCompletion(incoming(), userId, courseId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(courseId) && isOwner(userId);
+      }
+
+      // ---- Goals (action-based updates + terminal completion lock) ----
+      match /goals/{goalId} {
+        allow get: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(goalId) && isOwner(userId)
+          && isValidGoal(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(goalId) && isOwner(userId)
+          && isValidGoal(incoming(), userId)
+          && existing().status != 'completed'
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['progress', 'status', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+      }
+
+      // ---- Career Memories ----
+      match /memories/{memoryId} {
+        allow get: if isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(memoryId) && isOwner(userId)
+          && isValidCareerMemory(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(memoryId) && isOwner(userId)
+          && isValidCareerMemory(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'detail', 'evidence', 'category', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+      }
+
+      // ---- Job Applications ----
+      match /applications/{appId} {
+        allow get: if isValidId(userId) && isValidId(appId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(appId) && isOwner(userId)
+          && isValidJobApplication(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(appId) && isOwner(userId)
+          && isValidJobApplication(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'nextAction', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(appId) && isOwner(userId);
+      }
+
+      // ---- User Preferences ----
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(prefId) && isOwner(userId)
+          && isValidUserPreference(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(prefId) && isOwner(userId)
+          && isValidUserPreference(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'preferredLanguage', 'aiTrainingOptOut', 'dailyMentorEmail', 'followUpReminders', 'weeklyReport', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+      }
+    }
+  }
+}

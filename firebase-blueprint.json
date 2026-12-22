@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private career profile and preferences owned by an authenticated CareerNova user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dreamCareer": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "currentRole": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "weeklyHours": { "type": "number" },
+        "preferredLanguage": { "type": "string", "enum": ["en", "ta", "hi", "te", "kn", "ml"] },
+        "skills": { "type": "array", "description": "Up to 40 skill strings." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "RoadmapProgress": {
+      "title": "RoadmapProgress",
+      "description": "Immutable persisted completion record for a CareerNova journey map task. Document ID equals taskKey to prevent duplicate XP awards.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskKey": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "number" },
+        "xpAwarded": { "type": "number" },
+        "taskTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "taskKey", "level", "xpAwarded", "taskTitle", "createdAt"]
+    },
+    "CourseCompletion": {
+      "title": "CourseCompletion",
+      "description": "Immutable persisted completion record for a CareerNova course. Document ID equals normalized courseId to prevent duplicate XP.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "xpAwarded": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "title", "provider", "xpAwarded", "createdAt"]
+    },
+    "Goal": {
+      "title": "Goal",
+      "description": "User-owned career goal synced to the CareerNova cloud database.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "category": { "type": "string", "enum": ["Get a job", "Career switch", "Promotion", "Start a company", "Other"] },
+        "progress": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "progress", "status", "createdAt", "updatedAt"]
+    },
+    "CareerMemory": {
+      "title": "CareerMemory",
+      "description": "User-owned achievement, strength, or story saved to Career Memory.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["achievement", "strength", "preference", "story", "constraint", "feedback"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "detail": { "type": "string", "minLength": 2, "maxLength": 4000 },
+        "evidence": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "title", "detail", "pinned", "createdAt", "updatedAt"]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "User-owned job application tracked in CareerNova.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "company": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "roleTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["researching", "ready", "applied", "interview", "offer", "rejected", "withdrawn"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "nextAction": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "company", "roleTitle", "status", "createdAt", "updatedAt"]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "User-owned UI language, notification, and privacy preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "preferredLanguage": { "type": "string", "enum": ["en", "ta", "hi", "te", "kn", "ml"] },
+        "aiTrainingOptOut": { "type": "boolean" },
+        "dailyMentorEmail": { "type": "boolean" },
+        "followUpReminders": { "type": "boolean" },
+        "weeklyReport": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "preferredLanguage", "aiTrainingOptOut", "dailyMentorEmail", "followUpReminders", "weeklyReport", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private career profile document strictly isolated to its owner."
+    },
+    "/users/{userId}/roadmapProgress/{taskKey}": {
+      "schema": { "$ref": "RoadmapProgress" },
+      "description": "Immutable completed roadmap task documents preventing duplicate XP."
+    },
+    "/users/{userId}/courseCompletions/{courseId}": {
+      "schema": { "$ref": "CourseCompletion" },
+      "description": "Immutable completed course documents preventing duplicate XP."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "Goal" },
+      "description": "User career goals with bounded progress updates and terminal completion locking."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "CareerMemory" },
+      "description": "User Career Memory entries."
+    },
+    "/users/{userId}/applications/{appId}": {
+      "schema": { "$ref": "JobApplication" },
+      "description": "User job application tracker records."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "UserPreference" },
+      "description": "User account preferences."
+    }
+  }
+}

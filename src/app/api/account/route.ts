@@ -1,9 +1,14 @@
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  ACCOUNT_DELETION_USER_TABLES,
+  ACCOUNT_EXPORT_TABLES,
+  isDatabaseUnavailableError,
+} from "@/lib/data-safety";
 import { normalizeLanguage } from "@/lib/i18n";
-import { logApiFailure } from "@/lib/server-error";
-import { supabaseAdmin } from "@/lib/supabase-server";
+import { apiDatabaseErrorResponse, logApiFailure } from "@/lib/server-error";
+import { getStorageStatus, supabaseAdmin } from "@/lib/supabase-server";
 
 const DEFAULT_PRIVACY = { aiTrainingOptOut: true, publicProfile: false };
 const DEFAULT_NOTIFICATIONS = { dailyMentorEmail: true, followUpReminders: true, weeklyReport: true };
@@ -35,34 +40,33 @@ export async function GET(req: Request) {
     const isExport = searchParams.get("export") === "1";
 
     if (isExport) {
-      const [profile, goals, apps, memories, contacts, offers, interviews, roadmaps, resumes, prefs] =
-        await Promise.all([
-          db.from("profiles").select("*").eq("user_id", userId).maybeSingle(),
-          db.from("goals").select("*").eq("user_id", userId),
-          db.from("job_applications").select("*").eq("user_id", userId),
-          db.from("career_memories").select("*").eq("user_id", userId),
-          db.from("career_contacts").select("*").eq("user_id", userId),
-          db.from("offers").select("*").eq("user_id", userId),
-          db.from("interview_sessions").select("*").eq("user_id", userId),
-          db.from("roadmaps").select("*").eq("user_id", userId),
-          db.from("resume_reviews").select("*").eq("user_id", userId),
-          db.from("user_preferences").select("*").eq("user_id", userId).maybeSingle(),
-        ]);
+      const results = await Promise.all(
+        ACCOUNT_EXPORT_TABLES.map((t) => {
+          const query = db.from(t.table).select("*").eq("user_id", userId);
+          return t.single ? query.maybeSingle() : query;
+        }),
+      );
+      const [inviterRefs, inviteeRefs] = await Promise.all([
+        db.from("referrals").select("*").eq("inviter_user_id", userId),
+        db.from("referrals").select("*").eq("invitee_user_id", userId),
+      ]);
 
-      const payload = {
+      for (const r of [...results, inviterRefs, inviteeRefs]) {
+        if (r.error) throw r.error;
+      }
+
+      const status = getStorageStatus();
+      const payload: Record<string, unknown> = {
         exportedAt: new Date().toISOString(),
         userId,
-        profile: profile.data || null,
-        preferences: prefs.data || null,
-        goals: goals.data || [],
-        applications: apps.data || [],
-        memories: memories.data || [],
-        contacts: contacts.data || [],
-        offers: offers.data || [],
-        interviews: interviews.data || [],
-        roadmaps: roadmaps.data || [],
-        resumeReviews: resumes.data || [],
+        storageMode: status.mode,
+        durable: status.durable,
       };
+      ACCOUNT_EXPORT_TABLES.forEach((t, idx) => {
+        payload[t.key] = results[idx].data ?? (t.single ? null : []);
+      });
+      payload.referralsSent = inviterRefs.data || [];
+      payload.referralsReceived = inviteeRefs.data || [];
 
       return new NextResponse(JSON.stringify(payload, null, 2), {
         status: 200,
@@ -73,13 +77,17 @@ export async function GET(req: Request) {
       });
     }
 
-    const { data } = await db
+    const { data, error } = await db
       .from("user_preferences")
       .select("*")
       .eq("user_id", userId)
       .maybeSingle();
+    if (error) throw error;
 
+    const status = getStorageStatus();
     return NextResponse.json({
+      storageMode: status.mode,
+      durable: status.durable,
       preferences: {
         preferredLanguage: normalizeLanguage(data?.preferred_language),
         privacySettings: { ...DEFAULT_PRIVACY, ...(data?.privacy_settings || {}) },
@@ -87,8 +95,7 @@ export async function GET(req: Request) {
       },
     });
   } catch (e) {
-    const requestId = logApiFailure("/api/account GET", e);
-    return NextResponse.json({ error: "Could not load account preferences.", requestId }, { status: 500 });
+    return apiDatabaseErrorResponse("/api/account GET", e, "Could not load account preferences.");
   }
 }
 
@@ -99,11 +106,12 @@ export async function PATCH(req: Request) {
 
     const body = patchSchema.parse(await req.json());
     const db = supabaseAdmin();
-    const { data: existing } = await db
+    const { data: existing, error: readError } = await db
       .from("user_preferences")
       .select("*")
       .eq("user_id", userId)
       .maybeSingle();
+    if (readError) throw readError;
 
     const nextLang = body.preferredLanguage
       ? normalizeLanguage(body.preferredLanguage)
@@ -131,7 +139,10 @@ export async function PATCH(req: Request) {
     );
     if (error) throw error;
 
+    const status = getStorageStatus();
     return NextResponse.json({
+      storageMode: status.mode,
+      durable: status.durable,
       preferences: {
         preferredLanguage: nextLang,
         privacySettings: nextPrivacy,
@@ -142,8 +153,7 @@ export async function PATCH(req: Request) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message || "Invalid preference values." }, { status: 400 });
     }
-    const requestId = logApiFailure("/api/account PATCH", e);
-    return NextResponse.json({ error: "Could not save preferences.", requestId }, { status: 500 });
+    return apiDatabaseErrorResponse("/api/account PATCH", e, "Could not save preferences.");
   }
 }
 
@@ -153,35 +163,67 @@ export async function DELETE() {
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const db = supabaseAdmin();
-    const tables = [
-      "profiles",
-      "user_preferences",
-      "goals",
-      "job_applications",
-      "job_application_events",
-      "career_memories",
-      "career_contacts",
-      "contact_interactions",
-      "offers",
-      "interview_sessions",
-      "roadmaps",
-      "resume_reviews",
-      "career_assessments",
-      "daily_missions",
+
+    // Delete from all user_id-scoped tables (includes roadmap_task_completions, referrals, analytics, etc.).
+    const tableDeletes = ACCOUNT_DELETION_USER_TABLES.map((table) =>
+      db
+        .from(table)
+        .delete()
+        .eq("user_id", userId)
+        .then((res) => ({ table, error: res.error })),
+    );
+
+    const referralDeletes = [
+      db
+        .from("referrals")
+        .delete()
+        .eq("inviter_user_id", userId)
+        .then((res) => ({ table: "referrals(inviter)", error: res.error })),
+      db
+        .from("referrals")
+        .delete()
+        .eq("invitee_user_id", userId)
+        .then((res) => ({ table: "referrals(invitee)", error: res.error })),
     ];
 
-    await Promise.allSettled(tables.map((t) => db.from(t).delete().eq("user_id", userId)));
+    const outcomes = await Promise.all([...tableDeletes, ...referralDeletes]);
+    const failures = outcomes.filter((o) => Boolean(o.error));
 
+    if (failures.length > 0) {
+      const anyUnavailable = failures.some((f) => isDatabaseUnavailableError(f.error));
+      const requestId = logApiFailure("/api/account DELETE", failures[0].error);
+      return NextResponse.json(
+        {
+          deleted: false,
+          error: anyUnavailable
+            ? "Unable to delete account right now. Database is unavailable — please retry."
+            : "Could not remove all account records. Please retry before deleting your sign-in.",
+          failedTables: failures.map((f) => f.table),
+          code: anyUnavailable ? "DB_UNAVAILABLE" : "PARTIAL_DELETE_FAILURE",
+          requestId,
+        },
+        { status: anyUnavailable ? 503 : 500 },
+      );
+    }
+
+    let authDeleted = false;
     try {
       const client = await clerkClient();
       await client.users.deleteUser(userId);
-    } catch {
-      // Allow local/sandbox accounts to clear cleanly even if Clerk management fails
+      authDeleted = true;
+    } catch (clerkErr) {
+      logApiFailure("/api/account DELETE clerk", clerkErr);
     }
 
-    return NextResponse.json({ deleted: true });
+    const status = getStorageStatus();
+    return NextResponse.json({
+      deleted: true,
+      authDeleted,
+      storageMode: status.mode,
+      durable: status.durable,
+      deletedTables: outcomes.length,
+    });
   } catch (e) {
-    const requestId = logApiFailure("/api/account DELETE", e);
-    return NextResponse.json({ error: "Could not delete account.", requestId }, { status: 500 });
+    return apiDatabaseErrorResponse("/api/account DELETE", e, "Could not delete account.");
   }
 }

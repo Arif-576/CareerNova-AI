@@ -1,8 +1,8 @@
-import { logApiFailure } from "@/lib/server-error";
+import { apiDatabaseErrorResponse } from "@/lib/server-error";
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { supabaseAdmin } from "@/lib/supabase-server";
+import { getStorageStatus, supabaseAdmin } from "@/lib/supabase-server";
 import { recordProductEvent } from "@/lib/product-events";
 
 const optStr = (max: number) =>
@@ -60,13 +60,10 @@ export async function GET() {
       .maybeSingle();
     if (error) throw error;
 
-    return NextResponse.json({ profile: data });
+    const status = getStorageStatus();
+    return NextResponse.json({ profile: data, storageMode: status.mode, durable: status.durable });
   } catch (error) {
-    const requestId = logApiFailure("/api/profile", error);
-    return NextResponse.json(
-      { error: "Profile could not be loaded. Please try again.", requestId },
-      { status: 500 },
-    );
+    return apiDatabaseErrorResponse("/api/profile GET", error, "Profile could not be loaded. Please try again.");
   }
 }
 
@@ -125,7 +122,8 @@ export async function PUT(req: Request) {
       await recordProductEvent(db, userId, "onboarding_completed", "/onboarding", "onboarding");
     }
 
-    return NextResponse.json({ profile: data });
+    const status = getStorageStatus();
+    return NextResponse.json({ profile: data, storageMode: status.mode, durable: status.durable });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
@@ -133,17 +131,10 @@ export async function PUT(req: Request) {
         { status: 400 },
       );
     }
-
-    const requestId = logApiFailure("/api/profile", error);
-    console.error(`[api/profile][${requestId}] PUT failed at: ${failingStatement}`);
-    console.error(`[api/profile][${requestId}] Complete error object:`, error);
-
-    return NextResponse.json(
-      {
-        error: `We could not save your profile. Please try again. Reference: ${requestId}`,
-        requestId,
-      },
-      { status: 500 },
+    return apiDatabaseErrorResponse(
+      `/api/profile PUT (${failingStatement})`,
+      error,
+      "We could not save your profile. Please try again.",
     );
   }
 }

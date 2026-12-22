@@ -6,8 +6,8 @@ import { aiLanguageInstruction, languageBadgeNote, normalizeLanguage } from "@/l
 import { CURATED_JOBS, scoreJobAgainstProfile } from "@/lib/job-matcher";
 import { LEARNING_CATALOG } from "@/lib/learning-catalog";
 import { recordProductEvent } from "@/lib/product-events";
-import { logApiFailure } from "@/lib/server-error";
-import { supabaseAdmin } from "@/lib/supabase-server";
+import { apiDatabaseErrorResponse } from "@/lib/server-error";
+import { getStorageStatus, supabaseAdmin } from "@/lib/supabase-server";
 
 const memorySchema = z.object({
   category: z.enum(["achievement", "story", "strength"]).default("achievement"),
@@ -170,7 +170,7 @@ export async function POST(req: Request) {
     }
 
     // 4. Persist assessments, roadmaps, and starter goals
-    await Promise.allSettled([
+    const coreWrites = await Promise.all([
       db.from("career_assessments").insert({
         user_id: userId,
         kind: "analysis",
@@ -234,9 +234,14 @@ export async function POST(req: Request) {
         category: "Get a job",
         progress: 15,
       }),
-      recordProductEvent(db, userId, "onboarding_completed", "/onboarding", "onboarding_launch"),
     ]);
 
+    const coreFailure = coreWrites.find((r) => r.error);
+    if (coreFailure?.error) throw coreFailure.error;
+
+    await recordProductEvent(db, userId, "onboarding_completed", "/onboarding", "onboarding_launch");
+
+    const status = getStorageStatus();
     return NextResponse.json({
       careerScore,
       recommendedJobs: scoredJobs,
@@ -244,12 +249,13 @@ export async function POST(req: Request) {
       recommendedCourses,
       plan30Days,
       roadmap90Days,
+      storageMode: status.mode,
+      durable: status.durable,
     });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message || "Please check your details." }, { status: 400 });
     }
-    const requestId = logApiFailure("/api/onboarding/launch", e);
-    return NextResponse.json({ error: "Could not generate your Career OS plan.", requestId }, { status: 500 });
+    return apiDatabaseErrorResponse("/api/onboarding/launch", e, "Could not generate your Career OS plan.");
   }
 }

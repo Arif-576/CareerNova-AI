@@ -434,7 +434,16 @@ export function DashboardData() {
           quests={gamification.quests}
           rewards={gamification.rewards}
           levels={gamification.levels}
+          journey={gamification.journey}
           badges={gamification.badges}
+          onGamificationUpdate={(next) => {
+            setBrief((prev) => (prev ? { ...prev, gamification: next } : prev));
+            setD((prev) =>
+              prev && prev.mentorSynthesis
+                ? { ...prev, mentorSynthesis: { ...prev.mentorSynthesis, gamification: next } }
+                : prev,
+            );
+          }}
         />
       )}
 

@@ -1,8 +1,9 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+import { normalizeCourseCompletionTitle } from "@/lib/data-safety";
 import { LEARNING_CATALOG } from "@/lib/learning-catalog";
-import { logApiFailure } from "@/lib/server-error";
-import { supabaseAdmin } from "@/lib/supabase-server";
+import { apiDatabaseErrorResponse } from "@/lib/server-error";
+import { getStorageStatus, supabaseAdmin } from "@/lib/supabase-server";
 
 export async function GET() {
   try {
@@ -14,12 +15,13 @@ export async function GET() {
       db.from("profiles").select("dream_career,skills,interests").eq("user_id", userId).maybeSingle(),
       db.from("job_applications").select("company,role_title,fit_report").eq("user_id", userId).not("status", "in", "(rejected,withdrawn)"),
       db.from("goals").select("title,category").eq("user_id", userId).order("created_at", { ascending: false }).limit(8),
-      db.from("career_memories").select("id,title,detail,created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(12),
+      db.from("career_memories").select("id,title,detail,created_at").eq("user_id", userId).eq("category", "achievement").order("created_at", { ascending: false }).limit(100),
     ]);
 
     if (profileRes.error) throw profileRes.error;
     if (appsRes.error) throw appsRes.error;
     if (goalsRes.error) throw goalsRes.error;
+    if (memoriesRes.error) throw memoriesRes.error;
 
     const gapTerms: { term: string; roles: string[] }[] = [];
     const gapMap = new Map<string, Set<string>>();
@@ -78,9 +80,15 @@ export async function GET() {
       return { ...item, relevanceScore: score, matchReason: reason, expectedHiringImpact };
     }).sort((a, b) => b.relevanceScore - a.relevanceScore);
 
-    const recentCompleted = (memoriesRes.data || [])
-      .filter((m: any) => String(m.title || "").startsWith("Completed "))
-      .slice(0, 5);
+    const completedRows = (memoriesRes.data || [])
+      .filter((m: any) => String(m.title || "").startsWith("Completed "));
+    const uniqueCompletedMap = new Map<string, any>();
+    for (const row of completedRows) {
+      const key = normalizeCourseCompletionTitle(String(row.title || ""));
+      if (!uniqueCompletedMap.has(key)) uniqueCompletedMap.set(key, row);
+    }
+    const recentCompleted = [...uniqueCompletedMap.values()];
+    const status = getStorageStatus();
 
     return NextResponse.json({
       resources: ranked,
@@ -88,9 +96,11 @@ export async function GET() {
       goalCount: goalTerms.length,
       dreamCareer: profileRes.data?.dream_career || "",
       recentCompleted,
+      completedCourseTitles: [...uniqueCompletedMap.keys()],
+      storageMode: status.mode,
+      durable: status.durable,
     });
   } catch (e) {
-    const requestId = logApiFailure("/api/learning/recommendations", e);
-    return NextResponse.json({ error: "Could not load recommendations.", requestId }, { status: 500 });
+    return apiDatabaseErrorResponse("/api/learning/recommendations", e, "Could not load recommendations.");
   }
 }

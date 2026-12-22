@@ -2,6 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useFirebaseCloud } from "@/components/firebase-provider";
+import {
+  loadRoadmapCompletionsFromCloud,
+  sanitizeFirestoreId,
+  saveGoalToCloud,
+  saveRoadmapCompletionToCloud,
+} from "@/lib/firestore-sync";
 import {
   ArrowDown,
   ArrowRight,
@@ -852,30 +859,167 @@ const LANDMARK_THEMES = [
 ];
 
 function RoadmapInteractive({ r }: { r: Record<string, any> }) {
+  const { user: cloudUser, authReady: cloudAuthReady, signInWithGoogle } = useFirebaseCloud();
   const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({});
   const [syncedMilestones, setSyncedMilestones] = useState<Record<string, boolean>>({});
   const [openTasks, setOpenTasks] = useState<Record<number, boolean>>({ 0: true });
   const [syncingTitle, setSyncingTitle] = useState("");
+  const [savingTaskKey, setSavingTaskKey] = useState<string | null>(null);
   const [celebrate, setCelebrate] = useState("");
+  const [saveStatus, setSaveStatus] = useState<
+    | { kind: "idle" }
+    | { kind: "saving" }
+    | { kind: "saved"; message: string; durable: boolean }
+    | { kind: "error"; message: string; retry: () => void }
+  >({ kind: "idle" });
 
   const rawMilestones = Array.isArray(r.milestones) ? r.milestones : [];
   const levels = rawMilestones.slice(0, 5);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/roadmap-progress")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data?.completedTaskKeys)) return;
+        const nextMap: Record<string, boolean> = {};
+        for (const k of data.completedTaskKeys as string[]) nextMap[k] = true;
+        setCheckedTasks(nextMap);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cloudAuthReady || !cloudUser) return;
+    let cancelled = false;
+    loadRoadmapCompletionsFromCloud(cloudUser.uid)
+      .then((rows) => {
+        if (cancelled || !rows.length) return;
+        setCheckedTasks((prev) => {
+          const next = { ...prev };
+          for (const row of rows) {
+            next[row.taskKey] = true;
+            if (row.taskKey.startsWith("custom-roadmap-")) {
+              next[`custom-roadmap:${row.taskKey.slice("custom-roadmap-".length)}`] = true;
+            }
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        // Error logged by handleFirestoreError.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudAuthReady, cloudUser]);
+
+  async function persistRoadmapTask(rawKey: string, levelIdx: number, title: string) {
+    const safeKey = `custom-roadmap:${rawKey.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 88)}`;
+    const cloudKey = sanitizeFirestoreId(safeKey);
+    if (checkedTasks[safeKey] || checkedTasks[cloudKey]) return;
+    setSavingTaskKey(safeKey);
+    setSaveStatus({ kind: "saving" });
+    try {
+      if (cloudUser) {
+        const cloudRes = await saveRoadmapCompletionToCloud(cloudUser.uid, {
+          taskKey: safeKey,
+          level: Math.min(5, Math.max(1, levelIdx + 1)),
+          xpAwarded: 25,
+          taskTitle: title,
+        });
+        setCheckedTasks((prev) => ({ ...prev, [safeKey]: true, [cloudRes.safeTaskKey]: true }));
+        const msg = cloudRes.alreadyCompleted
+          ? `"${title}" already saved — duplicate XP prevented.`
+          : "Saved successfully (+25 XP)";
+        setSaveStatus({ kind: "saved", message: msg, durable: true });
+        setCelebrate(msg);
+        setTimeout(() => setCelebrate(""), 3200);
+        void fetch("/api/roadmap-progress", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ taskKey: safeKey, level: Math.min(5, Math.max(1, levelIdx + 1)) }),
+        }).catch(() => {});
+        return;
+      }
+
+      const res = await fetch("/api/roadmap-progress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ taskKey: safeKey, level: Math.min(5, Math.max(1, levelIdx + 1)) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Unable to save. Retry.");
+      const isDurable = data.durable !== false && data.storageMode !== "local-dev-fallback";
+      setCheckedTasks((prev) => ({ ...prev, [safeKey]: true }));
+      const msg = data.alreadyCompleted
+        ? `"${title}" already saved — duplicate XP prevented.`
+        : isDurable
+          ? `Saved successfully (+${data.xpAwarded ?? 25} XP)`
+          : `Saved to temporary preview storage only — connect Cloud Save for permanent saves.`;
+      setSaveStatus({ kind: "saved", message: msg, durable: isDurable });
+      setCelebrate(msg);
+      setTimeout(() => setCelebrate(""), 3200);
+    } catch (err) {
+      setSaveStatus({
+        kind: "error",
+        message: err instanceof Error ? err.message : "Unable to save. Retry.",
+        retry: () => void persistRoadmapTask(rawKey, levelIdx, title),
+      });
+    } finally {
+      setSavingTaskKey(null);
+    }
+  }
+
   async function syncMilestoneToGoals(milestoneTitle: string) {
     setSyncingTitle(milestoneTitle);
+    setSaveStatus({ kind: "saving" });
     try {
+      if (cloudUser) {
+        await saveGoalToCloud(cloudUser.uid, { title: milestoneTitle.slice(0, 160), category: "Get a job" });
+        setSyncedMilestones((prev) => ({ ...prev, [milestoneTitle]: true }));
+        setSaveStatus({ kind: "saved", message: "Saved successfully", durable: true });
+        setCelebrate(`Quest locked in Cloud Goals: "${milestoneTitle}"`);
+        setTimeout(() => setCelebrate(""), 3000);
+        void fetch("/api/goals", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: milestoneTitle.slice(0, 160), category: "Get a job" }),
+        }).catch(() => {});
+        return;
+      }
+
       const res = await fetch("/api/goals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: milestoneTitle.slice(0, 160), category: "Get a job" }),
       });
-      if (res.ok) {
-        setSyncedMilestones((prev) => ({ ...prev, [milestoneTitle]: true }));
-        setCelebrate(`Quest locked: "${milestoneTitle}" (+50 XP)`);
-        setTimeout(() => setCelebrate(""), 3000);
-      }
-    } catch {
-      // Fail gracefully
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Unable to save. Retry.");
+      const isDurable = data.durable !== false && data.storageMode !== "local-dev-fallback";
+      setSyncedMilestones((prev) => ({ ...prev, [milestoneTitle]: true }));
+      setSaveStatus({
+        kind: "saved",
+        message: isDurable
+          ? "Saved successfully"
+          : "Saved to temporary preview storage only — connect Cloud Save for permanent saves.",
+        durable: isDurable,
+      });
+      setCelebrate(
+        isDurable
+          ? `Quest locked in Goals: "${milestoneTitle}"`
+          : `Quest stored in temporary preview only: "${milestoneTitle}"`,
+      );
+      setTimeout(() => setCelebrate(""), 3000);
+    } catch (err) {
+      setSaveStatus({
+        kind: "error",
+        message: err instanceof Error ? err.message : "Unable to save. Retry.",
+        retry: () => void syncMilestoneToGoals(milestoneTitle),
+      });
     } finally {
       setSyncingTitle("");
     }
@@ -893,7 +1037,69 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
         </div>
       </div>
 
-      {celebrate && (
+      {saveStatus.kind === "saving" && (
+        <div className="job-notice" role="status" aria-live="polite" style={{ marginTop: 10 }}>
+          <span>Saving...</span>
+        </div>
+      )}
+
+      {saveStatus.kind === "saved" && (
+        <div
+          className="job-notice"
+          role="status"
+          aria-live="polite"
+          style={{
+            marginTop: 10,
+            borderColor: saveStatus.durable ? "var(--success-border)" : "#f59e0b",
+            background: saveStatus.durable ? "var(--success-bg)" : "rgba(245, 158, 11, 0.12)",
+            color: saveStatus.durable ? "var(--success-text)" : "#92400e",
+          }}
+        >
+          <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span>{saveStatus.message}</span>
+            {!saveStatus.durable && !cloudUser && (
+              <button
+                type="button"
+                className="show-more-btn"
+                style={{ minHeight: 26, padding: "0 10px", fontSize: 12 }}
+                onClick={() => void signInWithGoogle()}
+              >
+                Enable Cloud Save
+              </button>
+            )}
+          </span>
+          <button type="button" onClick={() => setSaveStatus({ kind: "idle" })} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+
+      {saveStatus.kind === "error" && (
+        <div
+          className="form-error"
+          role="alert"
+          style={{
+            marginTop: 10,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>{saveStatus.message}</span>
+          <button
+            type="button"
+            className="show-more-btn"
+            style={{ minHeight: 28, padding: "0 10px", fontSize: 12 }}
+            onClick={saveStatus.retry}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {celebrate && saveStatus.kind === "saved" && (
         <div className="celebration-toast achievement-pop" role="status" style={{ marginTop: 10 }}>
           <Sparkles size={15} /> {celebrate}
         </div>
@@ -902,7 +1108,10 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
       <div className="journey-map-track vertical" style={{ marginTop: 14 }}>
         {levels.map((m: any, idx: number) => {
           const tasks = Array.isArray(m.tasks) ? m.tasks : [];
-          const completedCount = tasks.filter((t: any) => checkedTasks[`${m.title}:${t.title}`]).length;
+          const completedCount = tasks.filter((t: any) => {
+            const safeKey = `custom-roadmap:${`${m.title}-${t.title}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 88)}`;
+            return Boolean(checkedTasks[safeKey]);
+          }).length;
           const allDone = tasks.length > 0 && completedCount === tasks.length;
           const isActive = !allDone && idx === 0;
           const stateClass = allDone ? "completed" : isActive ? "active" : "locked";
@@ -946,7 +1155,7 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
                     style={{ minHeight: 28, padding: "0 9px", fontSize: 11.5 }}
                     onClick={() => setOpenTasks((prev) => ({ ...prev, [idx]: !tasksVisible }))}
                   >
-                    {tasksVisible ? "Hide quests" : `Quests (${tasks.length})`}
+                    {tasksVisible ? "Hide quests" : `Quests (${completedCount}/${tasks.length})`}
                   </button>
                   <button
                     type="button"
@@ -962,19 +1171,21 @@ function RoadmapInteractive({ r }: { r: Record<string, any> }) {
                 {tasksVisible && tasks.length > 0 && (
                   <ul style={{ listStyle: "none", padding: 0, margin: "8px 0 0", display: "grid", gap: 6, borderTop: "1px solid var(--line-soft)", paddingTop: 8 }}>
                     {tasks.map((t: any) => {
-                      const key = `${m.title}:${t.title}`;
-                      const done = Boolean(checkedTasks[key]);
+                      const rawKey = `${m.title}-${t.title}`;
+                      const safeKey = `custom-roadmap:${rawKey.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 88)}`;
+                      const done = Boolean(checkedTasks[safeKey]);
                       return (
                         <li key={t.title} style={{ display: "flex", alignItems: "flex-start", gap: 7, fontSize: 12 }}>
                           <input
                             type="checkbox"
                             checked={done}
-                            onChange={() => setCheckedTasks((prev) => ({ ...prev, [key]: !done }))}
+                            disabled={done || savingTaskKey === safeKey}
+                            onChange={() => void persistRoadmapTask(rawKey, idx, t.title)}
                             aria-label={`Mark ${t.title} complete`}
                             style={{ marginTop: 2, width: 15, height: 15, flexShrink: 0 }}
                           />
                           <span style={{ opacity: done ? 0.6 : 1, textDecoration: done ? "line-through" : "none", color: "var(--ink)" }}>
-                            <b>{t.title}</b> ({t.minutes}m)
+                            <b>{t.title}</b> ({t.minutes}m){done ? " · Saved ✓" : " · +25 XP"}
                           </span>
                         </li>
                       );

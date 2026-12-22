@@ -17,6 +17,8 @@ import {
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { useLanguage } from "@/components/language-provider";
 import { ThemeToggle } from "@/components/theme-provider";
+import { CloudSyncButton, useFirebaseCloud } from "@/components/firebase-provider";
+import { deleteAllUserCloudData } from "@/lib/firestore-sync";
 
 type Profile = {
   name: string;
@@ -47,6 +49,7 @@ const emptyProfile: Profile = {
 export default function Profile() {
   const router = useRouter();
   const { t } = useLanguage();
+  const { user: cloudUser, signOutCloud } = useFirebaseCloud();
   const [form, setForm] = useState<Profile>(emptyProfile);
   const [privacy, setPrivacy] = useState({ aiTrainingOptOut: true, publicProfile: false });
   const [notifications, setNotifications] = useState({
@@ -186,11 +189,11 @@ export default function Profile() {
       } catch {
         data = {};
       }
-      if (!profRes.ok) throw new Error(data.error || "Could not save your profile.");
-      if (!acctRes.ok) throw new Error("Profile saved, but preferences could not update.");
-      setMessage("Your profile, privacy, and notification preferences are saved.");
+      if (!profRes.ok) throw new Error(data.error || "Unable to save. Retry.");
+      if (!acctRes.ok) throw new Error("Unable to save preferences. Retry.");
+      setMessage("Saved successfully · profile, privacy, and notification preferences updated.");
     } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : "We couldn’t save your profile. Check your connection and try again.");
+      setError(e instanceof Error && e.message ? e.message : "Unable to save. Retry.");
     } finally {
       setBusy(false);
     }
@@ -224,12 +227,22 @@ export default function Profile() {
     setDeleting(true);
     setError("");
     try {
+      if (cloudUser) {
+        try {
+          await deleteAllUserCloudData(cloudUser.uid);
+        } catch {
+          throw new Error("Unable to delete Cloud Save data. Please retry before deleting your account.");
+        }
+      }
       const res = await fetch("/api/account", { method: "DELETE" });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Could not delete account.");
+      if (!res.ok) throw new Error(d.error || "Unable to delete account. Please retry.");
+      if (cloudUser) {
+        await signOutCloud();
+      }
       router.push("/");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not delete account.");
+      setError(e instanceof Error ? e.message : "Unable to delete account. Please retry.");
       setDeleting(false);
     }
   }
@@ -283,6 +296,7 @@ export default function Profile() {
               {parsingResume ? <LoaderCircle className="spin" size={14} /> : <UploadCloud size={14} />}
               {parsingResume ? "Reading resume…" : t("prof.resumeUpload")}
             </label>
+            <CloudSyncButton />
             <ThemeToggle />
             <LanguageSwitcher />
           </div>
@@ -398,7 +412,7 @@ export default function Profile() {
               <button className="button button-primary tool-submit" style={{ marginTop: 0 }} type="submit" disabled={busy || !form.name.trim() || !form.dreamCareer.trim()}>
                 {busy ? (
                   <>
-                    <LoaderCircle className="spin" size={15} /> Saving…
+                    <LoaderCircle className="spin" size={15} /> Saving...
                   </>
                 ) : (
                   <>
@@ -423,7 +437,7 @@ export default function Profile() {
             <ShieldAlert size={15} /> {t("prof.deleteAccount")}
           </div>
           <p style={{ margin: 0, fontSize: 12, color: "var(--body)", lineHeight: 1.5 }}>
-            Permanently remove your profile, saved jobs, roadmaps, career memory, and interview sessions. Type <b>DELETE</b> to confirm.
+            Permanently remove your profile, saved jobs, roadmaps, career memory, interview sessions{cloudUser ? ", and connected Cloud Save records" : ""}. Type <b>DELETE</b> to confirm.
           </p>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
             <input

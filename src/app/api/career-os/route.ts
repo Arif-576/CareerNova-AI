@@ -1,8 +1,9 @@
-import { logApiFailure } from "@/lib/server-error";
+import { normalizeCourseCompletionTitle } from "@/lib/data-safety";
+import { apiDatabaseErrorResponse } from "@/lib/server-error";
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { supabaseAdmin } from "@/lib/supabase-server";
+import { getStorageStatus, supabaseAdmin } from "@/lib/supabase-server";
 import { recordProductEvent } from "@/lib/product-events";
 
 const memorySchema = z.object({ action:z.literal("memory.create"), category:z.enum(["achievement","strength","preference","story","constraint","feedback"]), title:z.string().trim().min(2).max(160), detail:z.string().trim().min(2).max(4000), evidence:z.string().max(2000).optional(), tags:z.array(z.string().max(40)).max(12).optional() });
@@ -49,15 +50,28 @@ export async function GET(req:Request){
     for(const i of ivs){const date=new Date(i.created_at),monday=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate()-((date.getUTCDay()+6)%7))),week=monday.toISOString().slice(0,10),row=weekly.get(week)||{week,sessions:0,advanced:0,offers:0,avgScore:0,scoreCount:0};if(i.interview_stage==="practice")row.sessions++;if(i.outcome==="advanced")row.advanced++;if(i.outcome==="offer")row.offers++;const score=Number(i.evaluation?.confidence);if(Number.isFinite(score)){row.avgScore+=score;row.scoreCount++}weekly.set(week,row)}
     const interviewTrend=[...weekly.values()].sort((a,b)=>a.week.localeCompare(b.week)).slice(-12).map(w=>({...w,avgScore:w.scoreCount?Math.round(w.avgScore/w.scoreCount):null}));
     const followUps=cs.filter(c=>c.next_follow_up&&c.next_follow_up<=new Date().toISOString().slice(0,10)).length;
-    return NextResponse.json({memories:visibleMemories,contacts:cs,interactions:is,offers:os,interviews:ivs,applications:aps,health:{score:healthScore,parts:healthParts,actions30d:es.length,openRoles:active.length,networkFollowUps:followUps},interviewSummary:{total:ivs.length,feedbackUsed:feedback,reportedOutcomes:reported,byOutcome,trend:interviewTrend},outcomes:{applications:aps.length,interviews:realInterviews.length,offers:os.length,accepted:os.filter(o=>o.status==="accepted").length,conversion:aps.length?Math.round(realInterviews.length/aps.length*100):0}});
-  }catch(e){const requestId=logApiFailure("/api/career-os GET",e);return NextResponse.json({error:"Could not load your career records. Please try again.",requestId},{status:500})}
+    const status = getStorageStatus();
+    return NextResponse.json({storageMode:status.mode,durable:status.durable,memories:visibleMemories,contacts:cs,interactions:is,offers:os,interviews:ivs,applications:aps,health:{score:healthScore,parts:healthParts,actions30d:es.length,openRoles:active.length,networkFollowUps:followUps},interviewSummary:{total:ivs.length,feedbackUsed:feedback,reportedOutcomes:reported,byOutcome,trend:interviewTrend},outcomes:{applications:aps.length,interviews:realInterviews.length,offers:os.length,accepted:os.filter(o=>o.status==="accepted").length,conversion:aps.length?Math.round(realInterviews.length/aps.length*100):0}});
+  }catch(e){return apiDatabaseErrorResponse("/api/career-os GET",e,"Could not load your career records. Please try again.")}
 }
 
 export async function POST(req:Request){
   try{
     const {userId}=await auth();if(!userId)return NextResponse.json({error:"Unauthorized"},{status:401});
     const body=schema.parse(await req.json()),db=supabaseAdmin(); let result:any;
-    if(body.action==="memory.create"){const {data,error}=await db.from("career_memories").insert({user_id:userId,category:body.category,title:body.title,detail:body.detail,evidence:body.evidence||"",tags:body.tags||[],pinned:false}).select().single();if(error)throw error;result=data}
+    if(body.action==="memory.create"){
+      if(body.category==="achievement"&&body.title.startsWith("Completed ")){
+        const {data:existingMemories,error:dupErr}=await db.from("career_memories").select("id,title,detail,evidence,category,created_at").eq("user_id",userId).eq("category","achievement");
+        if(dupErr)throw dupErr;
+        const targetKey=normalizeCourseCompletionTitle(body.title);
+        const dup=(existingMemories||[]).find((m:any)=>normalizeCourseCompletionTitle(String(m.title||""))===targetKey);
+        if(dup){
+          const status=getStorageStatus();
+          return NextResponse.json({result:dup,alreadyCompleted:true,xpAwarded:0,storageMode:status.mode,durable:status.durable},{status:200});
+        }
+      }
+      const {data,error}=await db.from("career_memories").insert({user_id:userId,category:body.category,title:body.title,detail:body.detail,evidence:body.evidence||"",tags:body.tags||[],pinned:false}).select().single();if(error)throw error;result=data
+    }
     else if(body.action==="memory.pin"){const {data,error}=await db.from("career_memories").update({pinned:body.pinned,updated_at:new Date().toISOString()}).eq("id",body.id).eq("user_id",userId).select().maybeSingle();if(error)throw error;if(!data)return NextResponse.json({error:"Memory not found"},{status:404});result=data}
     else if(body.action==="memory.delete"){const {error}=await db.from("career_memories").delete().eq("id",body.id).eq("user_id",userId);if(error)throw error;result={deleted:body.id}}
     else if(body.action==="contact.create"){const {action,...values}=body;const {data,error}=await db.from("career_contacts").insert({user_id:userId,...values}).select().single();if(error)throw error;result=data}
@@ -68,6 +82,7 @@ export async function POST(req:Request){
     else if(body.action==="interview.outcome"){const {id,action:_,application_id,...values}=body;if(application_id){const {data:app,error:appError}=await db.from("job_applications").select("id").eq("id",application_id).eq("user_id",userId).maybeSingle();if(appError)throw appError;if(!app)return NextResponse.json({error:"Application not found"},{status:404})}const {data,error}=await db.from("interview_sessions").update({...values,...(application_id!==undefined?{application_id}:{})}).eq("id",id).eq("user_id",userId).select().maybeSingle();if(error)throw error;if(!data)return NextResponse.json({error:"Interview session not found"},{status:404});if(application_id&&values.interview_stage&&values.interview_stage!=="practice"){const nextStatus=values.outcome==="offer"?"offer":values.outcome==="rejected"?"rejected":values.outcome==="withdrew"?"withdrawn":"interview";await db.from("job_applications").update({status:nextStatus,updated_at:new Date().toISOString()}).eq("id",application_id).eq("user_id",userId)}result=data}
     const feature=body.action.startsWith("memory")?"career_memory":body.action.startsWith("contact")||body.action.startsWith("interaction")?"network_crm":body.action.startsWith("offer")?"offer_tracker":"interview_intelligence";
     await recordProductEvent(db,userId,"feature_used",feature==="network_crm"?"/network":feature==="offer_tracker"?"/outcomes":feature==="interview_intelligence"?"/interview-intelligence":"/career-os",feature);
-    return NextResponse.json({result},{status:201});
-  }catch(e){if(e instanceof z.ZodError)return NextResponse.json({error:e.issues[0]?.message||"Check the record and try again."},{status:400});const requestId=logApiFailure("/api/career-os POST",e);return NextResponse.json({error:"Could not save this career record. Please try again.",requestId},{status:500})}
+    const status = getStorageStatus();
+    return NextResponse.json({result,alreadyCompleted:false,storageMode:status.mode,durable:status.durable},{status:201});
+  }catch(e){if(e instanceof z.ZodError)return NextResponse.json({error:e.issues[0]?.message||"Check the record and try again."},{status:400});return apiDatabaseErrorResponse("/api/career-os POST",e,"Could not save this career record. Please try again.")}
 }

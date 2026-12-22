@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Compass, Map, Sparkles, Target } from "lucide-react";
 import { CoachTool } from "@/components/feature-tools";
+import { RoadmapJourneySection } from "@/components/roadmap-journey-section";
 
 type CareerTab = "coach" | "analysis" | "matches" | "roadmap";
 
@@ -63,6 +64,12 @@ export default function CareerPage() {
           );
         })}
       </div>
+
+      {tab === "roadmap" && (
+        <div style={{ marginTop: 14 }}>
+          <RoadmapJourneySection />
+        </div>
+      )}
 
       <CoachTool key={tab} mode={tab} />
     </div>

@@ -6,6 +6,7 @@ import { useLanguage } from "@/components/language-provider";
 
 export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
   const { lang, setLang, t } = useLanguage();
+  const shortCode = lang.toUpperCase();
 
   return (
     <label
@@ -13,6 +14,11 @@ export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
       title={t("lang.label")}
     >
       <Globe size={14} color="var(--blue)" />
+      {compact ? (
+        <span className="lang-short-code" aria-hidden="true">
+          {shortCode}
+        </span>
+      ) : null}
       <select
         aria-label={t("lang.label")}
         value={lang}

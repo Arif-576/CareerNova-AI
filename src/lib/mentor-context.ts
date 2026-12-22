@@ -1,5 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CURATED_JOBS, scoreJobAgainstProfile, type JobMatchResult } from "@/lib/job-matcher";
+import {
+  buildJourneyLevels,
+  computeJourneyProgress,
+  type JourneyCompletionRecord,
+  type JourneyProgressSnapshot,
+} from "@/lib/journey-roadmap";
 import { LEARNING_CATALOG, getCourseThumbnailKey, type CourseThumbnailKey, type LearningResource } from "@/lib/learning-catalog";
 
 export type MentorProfileRecord = {
@@ -84,6 +90,7 @@ export type MentorContextSnapshot = {
   contactsCount: number;
   activeOffer: { company?: string | null; role_title?: string | null; deadline?: string | null } | null;
   latestResumeScore: number | null;
+  completedRoadmapTasks?: JourneyCompletionRecord[];
 };
 
 export type StructuredRecommendation = {
@@ -253,6 +260,7 @@ export type MentorSynthesis = {
     rewards: RewardItem[];
     badges: GamificationBadge[];
     levels: GamificationLevelNode[];
+    journey?: JourneyProgressSnapshot;
   };
   skillTree: {
     targetRole: string;
@@ -675,15 +683,46 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
   // Gamification XP, Levels (1-5 Game Landmarks), Daily Streak, Weekly Challenge & Skill Tree
   const hasProfileCalibrated = Boolean(ctx.profile?.dream_career || skills.length > 0);
   const completedLearningCount = ctx.memories.filter((m) => String(m.title || "").startsWith("Completed ")).length;
-  const xp = Math.min(
-    990,
-    (hasProfileCalibrated ? 60 : 20) +
-      Math.min(140, ctx.savedJobs.length * 35) +
-      Math.min(300, ctx.memories.length * 60) +
-      Math.min(240, ctx.interviews.length * 60) +
-      (ctx.latestResumeScore !== null ? 60 : 0) +
-      (ctx.roadmaps.length > 0 ? 50 : 0),
+  const lvl1Done = hasProfileCalibrated;
+  const lvl2Done = ctx.memories.length >= 1 || completedLearningCount >= 1;
+  const lvl3Done = ctx.latestResumeScore !== null && ctx.savedJobs.length >= 1;
+  const lvl4Done = ctx.interviews.length >= 1;
+  const lvl5Done = Boolean(ctx.activeOffer) || (lvl4Done && ctx.interviews.length >= 2 && ctx.savedJobs.length >= 2);
+  const shortTarget = targetRole.split(/\s+/).slice(0, 2).join(" ") || "Dream Job";
+
+  const baseLevelStatuses: Record<number, "completed" | "active" | "locked"> = {
+    1: lvl1Done ? "completed" : "active",
+    2: lvl2Done ? "completed" : lvl1Done ? "active" : "locked",
+    3: lvl3Done ? "completed" : lvl2Done || ctx.savedJobs.length >= 1 ? "active" : "locked",
+    4: lvl4Done ? "completed" : lvl3Done ? "active" : "locked",
+    5: lvl5Done ? "completed" : lvl4Done ? "active" : "locked",
+  };
+
+  const journeySpecs = buildJourneyLevels({
+    targetRole,
+    topSkill,
+    topCourse,
+    topProjectTitle: topProject.title,
+    topJobTitle: topJob.title,
+    topJobCompany: topJob.company,
+    baseStatuses: baseLevelStatuses,
+  });
+
+  const journey = computeJourneyProgress(
+    journeySpecs,
+    ctx.completedRoadmapTasks || [],
+    baseLevelStatuses,
   );
+
+  const baseXp =
+    (hasProfileCalibrated ? 60 : 20) +
+    Math.min(140, ctx.savedJobs.length * 35) +
+    Math.min(300, ctx.memories.length * 60) +
+    Math.min(240, ctx.interviews.length * 60) +
+    (ctx.latestResumeScore !== null ? 60 : 0) +
+    (ctx.roadmaps.length > 0 ? 50 : 0);
+
+  const xp = Math.min(2000, baseXp + journey.totalBonusXp);
 
   const level = xp >= 650 ? 5 : xp >= 480 ? 4 : xp >= 300 ? 3 : xp >= 150 ? 2 : 1;
   const levelTitles = [
@@ -694,17 +733,16 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
     "Kingdom Champion",
   ];
   const levelTitle = levelTitles[level - 1];
-  const levelBounds = [0, 150, 300, 480, 650, 900];
+  const levelBounds = [0, 150, 300, 480, 650, 1200];
   const floorXp = levelBounds[level - 1];
-  const nextLevelXp = levelBounds[level] || 900;
+  const nextLevelXp = levelBounds[level] || 1200;
   const levelProgressPct = Math.max(8, Math.min(100, Math.round(((xp - floorXp) / Math.max(1, nextLevelXp - floorXp)) * 100)));
 
-  const lvl1Done = hasProfileCalibrated;
-  const lvl2Done = ctx.memories.length >= 1 || completedLearningCount >= 1;
-  const lvl3Done = ctx.latestResumeScore !== null && ctx.savedJobs.length >= 1;
-  const lvl4Done = ctx.interviews.length >= 1;
-  const lvl5Done = Boolean(ctx.activeOffer) || (lvl4Done && ctx.interviews.length >= 2 && ctx.savedJobs.length >= 2);
-  const shortTarget = targetRole.split(/\s+/).slice(0, 2).join(" ") || "Dream Job";
+  const lvl1Status = journey.levels[0]?.status || baseLevelStatuses[1];
+  const lvl2Status = journey.levels[1]?.status || baseLevelStatuses[2];
+  const lvl3Status = journey.levels[2]?.status || baseLevelStatuses[3];
+  const lvl4Status = journey.levels[3]?.status || baseLevelStatuses[4];
+  const lvl5Status = journey.levels[4]?.status || baseLevelStatuses[5];
 
   const levels: GamificationLevelNode[] = [
     {
@@ -715,18 +753,18 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       subtitle: `${targetRole}`,
       xpReward: 60,
       rewardBadge: "Compass Token",
-      status: lvl1Done ? "completed" : "active",
+      status: lvl1Status,
       href: "/profile",
     },
     {
       level: 2,
       emoji: "⚔️",
       landmark: "Skill Forest",
-      title: `Unlock ${topSkill}`,
-      subtitle: topCourse.title,
-      xpReward: 100,
+      title: journey.levels[1]?.title || `Unlock ${topSkill}`,
+      subtitle: journey.levels[1]?.course.title || topCourse.title,
+      xpReward: 115,
       rewardBadge: "Skill Crest",
-      status: lvl2Done ? "completed" : lvl1Done ? "active" : "locked",
+      status: lvl2Status,
       href: `/learning?q=${encodeURIComponent(topSkill)}`,
     },
     {
@@ -737,7 +775,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       subtitle: topProject.title,
       xpReward: 150,
       rewardBadge: "Launch Badge",
-      status: lvl3Done ? "completed" : lvl2Done || ctx.savedJobs.length >= 1 ? "active" : "locked",
+      status: lvl3Status,
       href: "/resume",
     },
     {
@@ -748,7 +786,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       subtitle: "80+ mock readiness",
       xpReward: 200,
       rewardBadge: "Arena Trophy",
-      status: lvl4Done ? "completed" : lvl3Done ? "active" : "locked",
+      status: lvl4Status,
       href: "/interview",
     },
     {
@@ -759,7 +797,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       subtitle: topJob.title,
       xpReward: 300,
       rewardBadge: "Kingdom Crown",
-      status: lvl5Done ? "completed" : lvl4Done ? "active" : "locked",
+      status: lvl5Status,
       href: "/outcomes",
     },
   ];
@@ -857,30 +895,30 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
     {
       id: "badge-calibrated",
       title: "Compass Token",
-      earned: lvl1Done,
+      earned: lvl1Status === "completed",
       xp: 60,
-      hint: "Beginner Camp cleared",
+      hint: "Level 1 Foundations cleared",
     },
     {
       id: "badge-learner",
       title: "Skill Crest",
-      earned: lvl2Done,
-      xp: 100,
-      hint: "Skill Forest lesson done",
+      earned: lvl2Status === "completed",
+      xp: 115,
+      hint: "Level 2 Skill Development done",
     },
     {
       id: "badge-pipeline",
       title: "Launch Badge",
-      earned: ctx.savedJobs.length >= 1,
+      earned: lvl3Status === "completed" || ctx.savedJobs.length >= 1,
       xp: 150,
-      hint: "Project Launch Pad active",
+      hint: "Level 3 Build Projects active",
     },
     {
       id: "badge-interview",
       title: "Arena Trophy",
-      earned: ctx.interviews.length >= 1,
+      earned: lvl4Status === "completed",
       xp: 200,
-      hint: "Interview Arena round scored",
+      hint: "Level 4 Interview Prep cleared",
     },
   ];
 
@@ -963,6 +1001,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
       rewards,
       badges,
       levels,
+      journey,
     },
     skillTree: {
       targetRole,
@@ -974,7 +1013,7 @@ export function buildMentorSynthesis(ctx: MentorContextSnapshot): MentorSynthesi
 }
 
 export async function fetchFullCareerContext(db: SupabaseClient, userId: string): Promise<MentorContextSnapshot> {
-  const [profileRes, goalsRes, appsRes, roadmapsRes, interviewsRes, memoriesRes, contactsRes, offersRes, resumeRes] =
+  const [profileRes, goalsRes, appsRes, roadmapsRes, interviewsRes, memoriesRes, contactsRes, offersRes, resumeRes, roadmapTasksRes] =
     await Promise.all([
       db.from("profiles").select("*").eq("user_id", userId).maybeSingle(),
       db.from("goals").select("id,title,category,progress,target_date").eq("user_id", userId).order("created_at", { ascending: false }).limit(8),
@@ -1011,6 +1050,12 @@ export async function fetchFullCareerContext(db: SupabaseClient, userId: string)
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(1),
+      db
+        .from("roadmap_task_completions")
+        .select("task_key,level,xp_awarded,completed_at")
+        .eq("user_id", userId)
+        .order("completed_at", { ascending: false })
+        .limit(100),
     ]);
 
   const latestResume = resumeRes.data?.[0];
@@ -1028,5 +1073,6 @@ export async function fetchFullCareerContext(db: SupabaseClient, userId: string)
     contactsCount: contactsRes.count || 0,
     activeOffer: (offersRes.data?.[0] as MentorContextSnapshot["activeOffer"]) || null,
     latestResumeScore,
+    completedRoadmapTasks: roadmapTasksRes.error ? [] : ((roadmapTasksRes.data as JourneyCompletionRecord[]) || []),
   };
 }

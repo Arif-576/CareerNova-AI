@@ -12,6 +12,7 @@ import { NotificationsMenu } from "@/components/notifications-menu";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { ThemeToggle } from "@/components/theme-provider";
 import { VoiceAssistant } from "@/components/voice-assistant";
+import { CloudSyncButton } from "@/components/firebase-provider";
 import { useLanguage } from "@/components/language-provider";
 import type { TranslationKey } from "@/lib/i18n";
 
@@ -110,6 +111,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               <span>{t("nav.searchNova")}</span>
               <kbd>⌘K</kbd>
             </button>
+            <CloudSyncButton />
             <VoiceAssistant />
             <ThemeToggle compact />
             <LanguageSwitcher compact />

@@ -1,4 +1,4 @@
-import { logApiFailure } from "@/lib/server-error";
+import { apiDatabaseErrorResponse } from "@/lib/server-error";
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -29,7 +29,7 @@ export async function GET(){
     const {data,error}=await supabaseAdmin().from("job_applications").select("*").eq("user_id",userId).order("updated_at",{ascending:false});
     if(error)throw error;
     return NextResponse.json({applications:(data||[]).map((application)=>({...application,...scoreOpportunity(application)}))});
-  } catch{return NextResponse.json({error:"We could not load your saved roles. Please try again."},{status:500});}
+  } catch(e){return apiDatabaseErrorResponse("/api/applications GET",e,"We could not load your saved roles. Please try again.");}
 }
 
 export async function POST(req:Request){
@@ -44,7 +44,7 @@ export async function POST(req:Request){
     await recordProductEvent(db,userId,"application_created","/applications","job_search");
     await recordProductEvent(db,userId,"feature_used","/applications","job_search");
     return NextResponse.json({application:{...data,...scoreOpportunity(data)}},{status:201});
-  } catch(e){if(e instanceof z.ZodError)return NextResponse.json({error:e.issues[0]?.message||"Check the role details and try again."},{status:400});return NextResponse.json({error:"We could not save this role. Please try again."},{status:500});}
+  } catch(e){if(e instanceof z.ZodError)return NextResponse.json({error:e.issues[0]?.message||"Check the role details and try again."},{status:400});return apiDatabaseErrorResponse("/api/applications POST",e,"We could not save this role. Please try again.");}
 }
 
 export async function PATCH(req:Request){
@@ -62,7 +62,7 @@ export async function PATCH(req:Request){
     if(changes.next_action)await recordJobEvent(db,userId,"next_action_changed",id,{});
     if(changes.status||changes.next_action)await recordProductEvent(db,userId,"feature_used","/applications","job_search");
     return NextResponse.json({application:{...data,...scoreOpportunity(data)}});
-  } catch(e){if(e instanceof z.ZodError)return NextResponse.json({error:e.issues[0]?.message||"Check the role details and try again."},{status:400});return NextResponse.json({error:"We could not update this role. Please try again."},{status:500});}
+  } catch(e){if(e instanceof z.ZodError)return NextResponse.json({error:e.issues[0]?.message||"Check the role details and try again."},{status:400});return apiDatabaseErrorResponse("/api/applications PATCH",e,"We could not update this role. Please try again.");}
 }
 
 export async function DELETE(req:Request){
@@ -73,5 +73,5 @@ export async function DELETE(req:Request){
     const {error}=await supabaseAdmin().from("job_applications").delete().eq("id",id).eq("user_id",userId);
     if(error)throw error;
     return NextResponse.json({ok:true});
-  } catch(e){if(e instanceof z.ZodError)return NextResponse.json({error:e.issues[0]?.message||"Check the role details and try again."},{status:400});const requestId=logApiFailure("/api/applications DELETE",e);return NextResponse.json({error:"We could not delete this role. Please try again.",requestId},{status:500});}
+  } catch(e){if(e instanceof z.ZodError)return NextResponse.json({error:e.issues[0]?.message||"Check the role details and try again."},{status:400});return apiDatabaseErrorResponse("/api/applications DELETE",e,"We could not delete this role. Please try again.");}
 }

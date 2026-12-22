@@ -16,7 +16,12 @@ import {
   Sparkles,
 } from "lucide-react";
 import { CourseThumbnailVideo } from "@/components/course-thumbnail";
+import { useFirebaseCloud } from "@/components/firebase-provider";
 import { useLanguage } from "@/components/language-provider";
+import {
+  loadCourseCompletionsFromCloud,
+  saveCourseCompletionToCloud,
+} from "@/lib/firestore-sync";
 import { LEARNING_CATALOG, type LearningResource } from "@/lib/learning-catalog";
 
 type RankedResource = LearningResource & {
@@ -28,6 +33,7 @@ const paths = ["All paths", "Design", "Data", "Software", "Product", "Entreprene
 
 export default function Learning() {
   const { t } = useLanguage();
+  const { user: cloudUser, authReady: cloudAuthReady, signInWithGoogle } = useFirebaseCloud();
   const [resources, setResources] = useState<RankedResource[]>(LEARNING_CATALOG);
   const [gapCount, setGapCount] = useState(0);
   const [dreamCareer, setDreamCareer] = useState("");
@@ -39,6 +45,14 @@ export default function Learning() {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [completedTitles, setCompletedTitles] = useState<Set<string>>(() => new Set());
+  const [storageMode, setStorageMode] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<
+    | { kind: "idle" }
+    | { kind: "saving" }
+    | { kind: "saved"; message: string; durable: boolean }
+    | { kind: "error"; message: string; resource: RankedResource }
+  >({ kind: "idle" });
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -59,6 +73,10 @@ export default function Learning() {
         setGapCount(Number(d.gapCount || 0));
         setDreamCareer(String(d.dreamCareer || ""));
         if (Array.isArray(d.recentCompleted)) setRecentCompleted(d.recentCompleted);
+        if (Array.isArray(d.completedCourseTitles)) {
+          setCompletedTitles(new Set(d.completedCourseTitles.map((s: unknown) => String(s).toLowerCase())));
+        }
+        if (d.storageMode) setStorageMode(String(d.storageMode));
       })
       .catch(() => {
         // Keep static catalog fallback
@@ -67,6 +85,36 @@ export default function Learning() {
       cancelled = true;
     };
   }, []);
+
+  // Hydrate completed courses from Cloud Firestore when Cloud Save is connected.
+  useEffect(() => {
+    if (!cloudAuthReady || !cloudUser) return;
+    let cancelled = false;
+    loadCourseCompletionsFromCloud(cloudUser.uid)
+      .then((rows) => {
+        if (cancelled || !rows.length) return;
+        setCompletedTitles((prev) => {
+          const next = new Set(prev);
+          for (const r of rows) {
+            next.add(`completed ${r.title}`.trim().replace(/\s+/g, " ").toLowerCase());
+          }
+          return next;
+        });
+        setRecentCompleted((prev) => {
+          const seen = new Set(prev.map((x) => x.title.toLowerCase()));
+          const additions = rows
+            .map((r) => ({ id: r.courseId, title: `Completed ${r.title}` }))
+            .filter((x) => !seen.has(x.title.toLowerCase()));
+          return [...additions, ...prev];
+        });
+      })
+      .catch(() => {
+        // Error logged by handleFirestoreError.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudAuthReady, cloudUser]);
 
   const topRecommended = useMemo(() => resources.slice(0, 3), [resources]);
 
@@ -83,10 +131,65 @@ export default function Learning() {
     [resources, path, type, query],
   );
 
+  function isCourseCompleted(r: RankedResource): boolean {
+    const normalized = `completed ${r.title}`.trim().replace(/\s+/g, " ").toLowerCase();
+    return Boolean(savedIds[r.id]) || completedTitles.has(normalized);
+  }
+
   async function logCompleted(r: RankedResource) {
+    if (isCourseCompleted(r)) {
+      setSaveStatus({
+        kind: "saved",
+        message: "Saved successfully · already completed (duplicate XP prevented).",
+        durable: storageMode !== "local-dev-fallback",
+      });
+      return;
+    }
+
     setSavingId(r.id);
     setNotice("");
+    setSaveStatus({ kind: "saving" });
     try {
+      // Primary durable cloud persistence via Firebase Firestore when connected.
+      if (cloudUser) {
+        const cloudRes = await saveCourseCompletionToCloud(cloudUser.uid, {
+          courseId: r.id,
+          title: r.title,
+          provider: r.provider,
+          xpAwarded: 100,
+        });
+        const normalizedTitle = `completed ${r.title}`.trim().replace(/\s+/g, " ").toLowerCase();
+        setSavedIds((prev) => ({ ...prev, [r.id]: true }));
+        setCompletedTitles((prev) => {
+          const next = new Set(prev);
+          next.add(normalizedTitle);
+          return next;
+        });
+        if (!cloudRes.alreadyCompleted) {
+          setRecentCompleted((prev) => [{ id: cloudRes.safeCourseId, title: `Completed ${r.title}` }, ...prev]);
+        }
+        setSaveStatus({
+          kind: "saved",
+          message: cloudRes.alreadyCompleted
+            ? "Saved successfully · already completed (duplicate XP prevented)."
+            : `Saved successfully · +100 XP logged to Cloud Firestore.`,
+          durable: true,
+        });
+        // Best-effort mirror to existing server API without failing the durable save.
+        void fetch("/api/career-os", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "memory.create",
+            category: "achievement",
+            title: `Completed ${r.title}`,
+            detail: `Completed ${r.provider} course (${r.duration}, ${r.difficulty}). Outcome: ${r.learningOutcome} Project shipped: ${r.recommendedProject}`,
+            evidence: r.url,
+          }),
+        }).catch(() => {});
+        return;
+      }
+
       const res = await fetch("/api/career-os", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -99,12 +202,44 @@ export default function Learning() {
         }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Could not save completion.");
+      if (!res.ok) throw new Error(d.error || "Unable to save. Retry.");
+
+      const isDurable = d.durable !== false && d.storageMode !== "local-dev-fallback";
+      if (d.storageMode) setStorageMode(String(d.storageMode));
+
+      const normalizedTitle = `completed ${r.title}`.trim().replace(/\s+/g, " ").toLowerCase();
       setSavedIds((prev) => ({ ...prev, [r.id]: true }));
-      setRecentCompleted((prev) => [{ id: d.result?.id || r.id, title: `Completed ${r.title}` }, ...prev].slice(0, 5));
-      setNotice(`+100 XP earned · Saved "${r.title}" to Career Memory.`);
+      setCompletedTitles((prev) => {
+        const next = new Set(prev);
+        next.add(normalizedTitle);
+        return next;
+      });
+
+      if (d.alreadyCompleted) {
+        setSaveStatus({
+          kind: "saved",
+          message: "Saved successfully · already completed (duplicate XP prevented).",
+          durable: isDurable,
+        });
+      } else {
+        setRecentCompleted((prev) =>
+          [{ id: d.result?.id || r.id, title: `Completed ${r.title}` }, ...prev],
+        );
+        setSaveStatus({
+          kind: "saved",
+          message: isDurable
+            ? `Saved successfully · +100 XP logged for "${r.title}".`
+            : `Saved to temporary preview only — click Cloud Save (no key needed) to save permanently.`,
+          durable: isDurable,
+        });
+      }
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Could not log completion.");
+      setNotice(e instanceof Error ? e.message : "Unable to save. Retry.");
+      setSaveStatus({
+        kind: "error",
+        message: "Unable to save. Retry.",
+        resource: r,
+      });
     } finally {
       setSavingId(null);
     }
@@ -131,11 +266,66 @@ export default function Learning() {
         </p>
       </section>
 
-      {notice && (
-        <div className="job-notice" role="status" style={{ marginTop: 10 }}>
-          <span>{notice}</span>
-          <button type="button" onClick={() => setNotice("")} aria-label="Dismiss">
+      {saveStatus.kind === "saving" && (
+        <div className="job-notice" role="status" aria-live="polite" style={{ marginTop: 10 }}>
+          <span>Saving...</span>
+        </div>
+      )}
+
+      {saveStatus.kind === "saved" && (
+        <div
+          className="job-notice"
+          role="status"
+          aria-live="polite"
+          style={{
+            marginTop: 10,
+            borderColor: saveStatus.durable ? "var(--success-border)" : "#f59e0b",
+            background: saveStatus.durable ? "var(--success-bg)" : "rgba(245, 158, 11, 0.12)",
+            color: saveStatus.durable ? "var(--success-text)" : "#92400e",
+          }}
+        >
+          <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span>{saveStatus.message}</span>
+            {!saveStatus.durable && !cloudUser && (
+              <button
+                type="button"
+                className="show-more-btn"
+                style={{ minHeight: 26, padding: "0 10px", fontSize: 12 }}
+                onClick={() => void signInWithGoogle()}
+              >
+                Enable Cloud Save
+              </button>
+            )}
+          </span>
+          <button type="button" onClick={() => setSaveStatus({ kind: "idle" })} aria-label="Dismiss">
             ×
+          </button>
+        </div>
+      )}
+
+      {saveStatus.kind === "error" && (
+        <div
+          className="form-error"
+          role="alert"
+          style={{
+            marginTop: 10,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>
+            {saveStatus.message} {notice && notice !== saveStatus.message ? `(${notice})` : ""}
+          </span>
+          <button
+            type="button"
+            className="show-more-btn"
+            style={{ minHeight: 28, padding: "0 10px", fontSize: 12 }}
+            onClick={() => void logCompleted(saveStatus.resource)}
+          >
+            Retry
           </button>
         </div>
       )}
@@ -156,7 +346,7 @@ export default function Learning() {
 
         <div className="recommended-video-grid">
           {topRecommended.map((r, idx) => {
-            const isSaved = Boolean(savedIds[r.id]);
+            const isSaved = isCourseCompleted(r);
             const isPlaying = playingId === r.id;
             return (
               <article className="panel visual-rec-card" key={r.id}>
@@ -264,7 +454,7 @@ export default function Learning() {
 
             <div className="resource-grid">
               {filtered.map((r) => {
-                const isSaved = Boolean(savedIds[r.id]);
+                const isSaved = isCourseCompleted(r);
                 const isPlaying = playingId === `cat-${r.id}`;
                 return (
                   <article className="resource-card" key={r.id}>

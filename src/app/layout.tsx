@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
+import { FirebaseProvider } from "@/components/firebase-provider";
 import { LanguageProvider, AccountLanguageSync } from "@/components/language-provider";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
@@ -19,16 +20,18 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="en" suppressHydrationWarning>
       <body>
         <ThemeProvider>
-          {clerkConfigured ? (
-            <ClerkProvider publishableKey={publishableKey}>
-              <LanguageProvider>
-                <AccountLanguageSync />
-                {children}
-              </LanguageProvider>
-            </ClerkProvider>
-          ) : (
-            <LanguageProvider>{children}</LanguageProvider>
-          )}
+          <FirebaseProvider>
+            {clerkConfigured ? (
+              <ClerkProvider publishableKey={publishableKey}>
+                <LanguageProvider>
+                  <AccountLanguageSync />
+                  {children}
+                </LanguageProvider>
+              </ClerkProvider>
+            ) : (
+              <LanguageProvider>{children}</LanguageProvider>
+            )}
+          </FirebaseProvider>
         </ThemeProvider>
       </body>
     </html>

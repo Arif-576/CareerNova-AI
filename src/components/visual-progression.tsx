@@ -7,16 +7,19 @@ import {
   Award,
   BookOpen,
   Check,
+  CheckCircle2,
   Clock3,
   ExternalLink,
   Flame,
   FolderGit2,
   Gift,
+  LoaderCircle,
   Lock,
   Play,
   Sparkles,
   TrendingUp,
   Trophy,
+  X,
   Zap,
 } from "lucide-react";
 import islandFoundationsImg from "@/assets/images/island_foundations_1797860467472.jpg";
@@ -25,10 +28,18 @@ import islandProjectsImg from "@/assets/images/island_projects_1797860468837.jpg
 import islandInterviewImg from "@/assets/images/island_interview_1797860470361.jpg";
 import islandKingdomImg from "@/assets/images/island_kingdom_1797860471010.jpg";
 import { CourseThumbnailVideo } from "@/components/course-thumbnail";
+import { useFirebaseCloud } from "@/components/firebase-provider";
+import {
+  loadRoadmapCompletionsFromCloud,
+  sanitizeFirestoreId,
+  saveRoadmapCompletionToCloud,
+} from "@/lib/firestore-sync";
+import type { JourneyLevelRuntime, JourneyProgressSnapshot } from "@/lib/journey-roadmap";
 import type {
   DailyQuest,
   GamificationBadge,
   GamificationLevelNode,
+  MentorSynthesis,
   RewardItem,
   SkillBundle,
   SkillTreeNode,
@@ -36,15 +47,6 @@ import type {
 } from "@/lib/mentor-context";
 
 const STREAK_KEY = "careernova_daily_streak_v1";
-const QUESTS_KEY = "careernova_claimed_quests_v1";
-
-const ISLAND_ART: Record<number, { src: string; alt: string; label: string }> = {
-  1: { src: islandFoundationsImg.src, alt: "Foundations floating island", label: "Foundations" },
-  2: { src: islandSkillsImg.src, alt: "Skill Development camp floating island", label: "Skill Development" },
-  3: { src: islandProjectsImg.src, alt: "Projects launch floating island", label: "Projects" },
-  4: { src: islandInterviewImg.src, alt: "Interview Prep crystal floating island", label: "Interview Prep" },
-  5: { src: islandKingdomImg.src, alt: "Dream Job castle floating island", label: "Dream Job" },
-};
 
 export function LandmarkIllustration({
   level,
@@ -277,9 +279,11 @@ export function LevelProgressionMap({
   quests = [],
   rewards = [],
   levels,
+  journey,
   badges = [],
   compact = false,
   vertical = false,
+  onGamificationUpdate,
 }: {
   xp: number;
   level: number;
@@ -291,17 +295,97 @@ export function LevelProgressionMap({
   quests?: DailyQuest[];
   rewards?: RewardItem[];
   levels: GamificationLevelNode[];
+  journey?: JourneyProgressSnapshot;
   badges?: GamificationBadge[];
   compact?: boolean;
   vertical?: boolean;
+  onGamificationUpdate?: (next: MentorSynthesis["gamification"]) => void;
 }) {
-  const [claimedIds, setClaimedIds] = useState<Record<number, boolean>>({});
-  const [claimedQuests, setClaimedQuests] = useState<Record<string, boolean>>({});
+  const { user: cloudUser, authReady: cloudAuthReady, signInWithGoogle } = useFirebaseCloud();
+  const [localCompletedKeys, setLocalCompletedKeys] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    for (const lvl of journey?.levels || []) {
+      for (const k of lvl.completedTaskKeys || []) initial.add(k);
+    }
+    return initial;
+  });
+  const [savingTaskKey, setSavingTaskKey] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<
+    | { kind: "idle" }
+    | { kind: "saving"; taskTitle: string }
+    | { kind: "saved"; message: string; durable: boolean }
+    | {
+        kind: "error";
+        message: string;
+        retry: { taskKey: string; levelNumber: number; taskTitle: string; taskXp: number };
+      }
+  >({ kind: "idle" });
+  const [storageMode, setStorageMode] = useState<"supabase" | "local-dev-fallback" | "unavailable" | null>(null);
+  const [errorMsg, setErrorMsg] = useState("");
   const [selectedLevel, setSelectedLevel] = useState<number>(
-    () => levels.find((l) => l.status === "active")?.level || levels[0]?.level || 1,
+    () =>
+      journey?.levels.find((l) => l.status === "active")?.level ||
+      levels.find((l) => l.status === "active")?.level ||
+      levels[0]?.level ||
+      1,
   );
-  const [notice, setNotice] = useState("");
+  const [playingVideoLevel, setPlayingVideoLevel] = useState<number | null>(null);
+  const [celebration, setCelebration] = useState<{ title: string; subtitle: string; big: boolean } | null>(null);
+  const [confettiSeed, setConfettiSeed] = useState(0);
   const [clientStreak, setClientStreak] = useState(streakDays);
+  const [liveXp, setLiveXp] = useState(xp);
+  const [liveLevel, setLiveLevel] = useState(level);
+  const [liveLevelTitle, setLiveLevelTitle] = useState(levelTitle);
+  const [liveNextLevelXp, setLiveNextLevelXp] = useState(nextLevelXp);
+  const [liveLevelPct, setLiveLevelPct] = useState(levelProgressPct);
+  const [liveJourney, setLiveJourney] = useState<JourneyProgressSnapshot | undefined>(journey);
+  const [liveBadges, setLiveBadges] = useState<GamificationBadge[]>(badges);
+
+  useEffect(() => {
+    setLiveXp(xp);
+    setLiveLevel(level);
+    setLiveLevelTitle(levelTitle);
+    setLiveNextLevelXp(nextLevelXp);
+    setLiveLevelPct(levelProgressPct);
+    setLiveBadges(badges);
+    if (journey) {
+      setLiveJourney(journey);
+      const merged = new Set<string>();
+      for (const lvl of journey.levels) {
+        for (const k of lvl.completedTaskKeys) merged.add(k);
+      }
+      setLocalCompletedKeys(merged);
+    }
+  }, [xp, level, levelTitle, nextLevelXp, levelProgressPct, journey, badges]);
+
+  // Hydrate durable completions directly from Firebase Firestore when Cloud Save is signed in.
+  useEffect(() => {
+    if (!cloudAuthReady || !cloudUser) return;
+    let cancelled = false;
+    loadRoadmapCompletionsFromCloud(cloudUser.uid)
+      .then((rows) => {
+        if (cancelled || !rows.length) return;
+        const cloudKeySet = new Set(rows.map((r) => r.taskKey));
+        setLocalCompletedKeys((prev) => {
+          const next = new Set(prev);
+          for (const k of cloudKeySet) next.add(k);
+          for (const lvl of liveJourney?.levels || []) {
+            for (const t of lvl.tasks) {
+              if (cloudKeySet.has(sanitizeFirestoreId(t.key))) next.add(t.key);
+            }
+          }
+          return next;
+        });
+        const cloudXp = rows.reduce((sum, r) => sum + (Number(r.xpAwarded) || 0), 0);
+        if (cloudXp > 0) setLiveXp((prev) => Math.max(prev, xp + cloudXp));
+      })
+      .catch(() => {
+        // Error already logged cleanly by handleFirestoreError.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudAuthReady, cloudUser, liveJourney, xp]);
 
   useEffect(() => {
     try {
@@ -322,51 +406,183 @@ export function LevelProgressionMap({
         localStorage.setItem(STREAK_KEY, JSON.stringify({ lastDate: today, count: Math.max(streakDays, 1) }));
         setClientStreak(Math.max(streakDays, 1));
       }
-
-      const qRaw = localStorage.getItem(QUESTS_KEY);
-      if (qRaw) {
-        setClaimedQuests(JSON.parse(qRaw) as Record<string, boolean>);
-      }
     } catch {
       setClientStreak(streakDays);
     }
   }, [streakDays]);
 
-  const bonusLevelXp = Object.values(claimedIds).filter(Boolean).length * 25;
-  const bonusQuestXp = quests.reduce(
-    (sum, q) => sum + (claimedQuests[q.id] && !q.completed ? q.xpReward : 0),
-    0,
-  );
-  const displayXp = xp + bonusLevelXp + bonusQuestXp;
-  const displayPct = Math.max(8, Math.min(100, Math.round((displayXp / Math.max(1, nextLevelXp)) * 100)));
+  const ISLAND_META: Record<number, { src: string; alt: string; label: string }> = {
+    1: { src: islandFoundationsImg.src, alt: "Level 1 Foundations green mountain floating island", label: "Foundations" },
+    2: { src: islandSkillsImg.src, alt: "Level 2 Skill Development campsite floating island", label: "Skill Development" },
+    3: { src: islandProjectsImg.src, alt: "Level 3 Build Projects floating island", label: "Build Projects" },
+    4: { src: islandInterviewImg.src, alt: "Level 4 Interview Preparation mountain floating island", label: "Interview Preparation" },
+    5: { src: islandKingdomImg.src, alt: "Level 5 Dream Career castle floating island", label: "Dream Career" },
+  };
 
-  function toggleLevelNode(node: GamificationLevelNode) {
-    const nextClaimed = !claimedIds[node.level];
-    setClaimedIds((prev) => ({ ...prev, [node.level]: nextClaimed }));
-    if (nextClaimed) {
-      setNotice(`${node.emoji} ${node.landmark} cleared! +${node.xpReward} XP · Unlocked ${node.rewardBadge}`);
-      setTimeout(() => setNotice(""), 3200);
-    }
+  function triggerCelebration(title: string, subtitle: string, big: boolean) {
+    setCelebration({ title, subtitle, big });
+    setConfettiSeed((s) => s + 1);
+    setTimeout(() => {
+      setCelebration((prev) => (prev?.title === title ? null : prev));
+    }, 4200);
   }
 
-  function toggleQuest(quest: DailyQuest) {
-    const nextVal = !claimedQuests[quest.id];
-    const nextMap = { ...claimedQuests, [quest.id]: nextVal };
-    setClaimedQuests(nextMap);
+  async function completeTask(taskKey: string, levelNumber: number, taskTitle: string, taskXp: number) {
+    const safeKey = sanitizeFirestoreId(taskKey);
+    if (localCompletedKeys.has(taskKey) || localCompletedKeys.has(safeKey)) {
+      setSaveStatus({
+        kind: "saved",
+        message: `Already saved · duplicate XP prevented for "${taskTitle}".`,
+        durable: Boolean(cloudUser) || storageMode !== "local-dev-fallback",
+      });
+      return;
+    }
+
+    setSavingTaskKey(taskKey);
+    setErrorMsg("");
+    setSaveStatus({ kind: "saving", taskTitle });
     try {
-      localStorage.setItem(QUESTS_KEY, JSON.stringify(nextMap));
-    } catch {}
-    if (nextVal) {
-      setNotice(`${quest.emoji} Quest Complete! +${quest.xpReward} XP · ${quest.rewardTitle}`);
-      setTimeout(() => setNotice(""), 3200);
+      // Primary durable cloud persistence via Firebase Firestore when connected.
+      if (cloudUser) {
+        const cloudRes = await saveRoadmapCompletionToCloud(cloudUser.uid, {
+          taskKey,
+          level: levelNumber,
+          xpAwarded: taskXp,
+          taskTitle,
+        });
+        setStorageMode("supabase");
+        setLocalCompletedKeys((prev) => {
+          const next = new Set(prev);
+          next.add(taskKey);
+          next.add(cloudRes.safeTaskKey);
+          return next;
+        });
+        if (!cloudRes.alreadyCompleted) {
+          setLiveXp((prev) => prev + taskXp);
+        }
+        setSaveStatus({
+          kind: "saved",
+          message: cloudRes.alreadyCompleted
+            ? `Saved successfully · duplicate XP prevented for "${taskTitle}".`
+            : "Saved successfully",
+          durable: true,
+        });
+        triggerCelebration(
+          cloudRes.alreadyCompleted ? "Already saved ✓" : `+${taskXp} XP Saved!`,
+          cloudRes.alreadyCompleted
+            ? `Duplicate XP prevented for "${taskTitle}".`
+            : `Completed "${taskTitle}" · permanently saved to Cloud Firestore.`,
+          false,
+        );
+        // Best-effort mirror to existing server API without failing the durable save.
+        void fetch("/api/roadmap-progress", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ taskKey, level: levelNumber }),
+        }).catch(() => {});
+        return;
+      }
+
+      const res = await fetch("/api/roadmap-progress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ taskKey, level: levelNumber }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Unable to save. Retry.");
+      }
+
+      const isDurable = data.durable !== false && data.storageMode !== "local-dev-fallback";
+      if (data.storageMode) setStorageMode(data.storageMode);
+
+      const nextKeys = new Set<string>(
+        Array.isArray(data.completedTaskKeys) ? data.completedTaskKeys : [...localCompletedKeys, taskKey],
+      );
+      setLocalCompletedKeys(nextKeys);
+
+      if (data.gamification) {
+        setLiveXp(data.gamification.xp);
+        setLiveLevel(data.gamification.level);
+        setLiveLevelTitle(data.gamification.levelTitle);
+        setLiveNextLevelXp(data.gamification.nextLevelXp);
+        setLiveLevelPct(data.gamification.levelProgressPct);
+        setLiveBadges(data.gamification.badges || []);
+        if (data.gamification.journey) {
+          setLiveJourney(data.gamification.journey);
+        }
+        onGamificationUpdate?.(data.gamification);
+      }
+
+      if (data.alreadyCompleted) {
+        setSaveStatus({
+          kind: "saved",
+          message: `Saved successfully · duplicate XP prevented for "${taskTitle}".`,
+          durable: isDurable,
+        });
+        triggerCelebration("Already saved ✓", `Duplicate XP prevented for "${taskTitle}".`, false);
+      } else if (data.levelJustCompleted) {
+        const meta = ISLAND_META[levelNumber];
+        setSaveStatus({
+          kind: "saved",
+          message: isDurable
+            ? "Saved successfully"
+            : "Saved to temporary preview only — click Enable Cloud Save (no key needed) to save permanently.",
+          durable: isDurable,
+        });
+        triggerCelebration(
+          `Level ${levelNumber} Cleared! +${data.xpAwarded || taskXp} XP`,
+          isDurable
+            ? `You conquered ${meta?.label || `Level ${levelNumber}`}! Next island unlocked.`
+            : "Stored in temporary preview until you enable Cloud Save (no key needed).",
+          true,
+        );
+      } else {
+        setSaveStatus({
+          kind: "saved",
+          message: isDurable
+            ? "Saved successfully"
+            : "Saved to temporary preview only — click Enable Cloud Save (no key needed) to save permanently.",
+          durable: isDurable,
+        });
+        triggerCelebration(
+          `+${data.xpAwarded || taskXp} XP`,
+          isDurable
+            ? `Completed "${taskTitle}" · saved to your account.`
+            : `Completed "${taskTitle}" · enable Cloud Save to keep permanently.`,
+          false,
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unable to save. Retry.";
+      setErrorMsg(msg);
+      setSaveStatus({
+        kind: "error",
+        message: "Unable to save. Retry.",
+        retry: { taskKey, levelNumber, taskTitle, taskXp },
+      });
+    } finally {
+      setSavingTaskKey(null);
     }
   }
 
-  const activeNode = levels.find((l) => l.level === selectedLevel) || levels[0];
-  const activeDone = activeNode ? activeNode.status === "completed" || Boolean(claimedIds[activeNode.level]) : false;
+  const resolvedLevels = (liveJourney?.levels || []).map((lvl) => {
+    const completedCount = lvl.tasks.filter((t) => localCompletedKeys.has(t.key)).length;
+    const progressPct = lvl.status === "completed" ? 100 : Math.round((completedCount / Math.max(1, lvl.tasks.length)) * 100);
+    return { ...lvl, completedCount, progressPct };
+  });
+
+  const activeDetail: JourneyLevelRuntime | undefined =
+    resolvedLevels.find((l) => l.level === selectedLevel) || resolvedLevels[0];
+
+  const fallbackNode = levels.find((l) => l.level === selectedLevel) || levels[0];
+  const displayPct = Math.max(8, Math.min(100, liveLevelPct));
+  const totalTasksDone = resolvedLevels.reduce((s, l) => s + l.completedCount, 0);
+  const totalTasksAll = resolvedLevels.reduce((s, l) => s + l.tasks.length, 0);
+  const overallJourneyPct = totalTasksAll > 0 ? Math.round((totalTasksDone / totalTasksAll) * 100) : 0;
 
   return (
-    <section className="island-roadmap-panel" aria-label="Floating-island career roadmap and XP progression">
+    <section className="island-roadmap-panel" aria-label="Interactive floating-island career journey map">
       <div className="island-roadmap-head">
         <div>
           <h2>
@@ -374,21 +590,26 @@ export function LevelProgressionMap({
           </h2>
           <div className="xp-bar-wrap" style={{ marginTop: 6 }}>
             <span className="xp-eyebrow" style={{ margin: 0 }}>
-              LVL {level} · {levelTitle.toUpperCase()}
+              LVL {liveLevel} · {liveLevelTitle.toUpperCase()}
             </span>
             <div
               className="xp-bar-track"
               role="progressbar"
-              aria-valuenow={displayPct || levelProgressPct}
+              aria-valuenow={displayPct}
               aria-valuemin={0}
               aria-valuemax={100}
-              style={{ width: "min(180px, 44vw)" }}
+              style={{ width: "min(190px, 44vw)" }}
             >
-              <i className="xp-bar-fill" style={{ width: `${displayPct || levelProgressPct}%` }} />
+              <i className="xp-bar-fill" style={{ width: `${displayPct}%` }} />
             </div>
             <span className="xp-tabular">
-              {displayXp} / {nextLevelXp} XP
+              {liveXp} / {liveNextLevelXp} XP
             </span>
+            {totalTasksAll > 0 && (
+              <span className="journey-overall-chip xp-tabular">
+                {overallJourneyPct}% Journey ({totalTasksDone}/{totalTasksAll})
+              </span>
+            )}
           </div>
         </div>
 
@@ -398,8 +619,12 @@ export function LevelProgressionMap({
             <span className="xp-tabular">Day {clientStreak} Streak</span>
           </div>
           {!compact &&
-            badges.slice(0, 3).map((b) => (
-              <div key={b.id} className={`badge-item ${b.earned ? "earned achievement-pop" : "locked"}`} title={b.hint}>
+            liveBadges.slice(0, 3).map((b) => (
+              <div
+                key={b.id}
+                className={`badge-item ${b.earned ? "earned achievement-pop" : "locked"}`}
+                title={b.hint}
+              >
                 <Award size={14} />
                 <span>{b.title}</span>
               </div>
@@ -407,13 +632,114 @@ export function LevelProgressionMap({
         </div>
       </div>
 
-      {notice && (
-        <div className="celebration-toast achievement-pop" role="status" style={{ marginTop: 6 }}>
-          <Sparkles size={14} /> {notice}
+      {/* Completion Celebration Toast + Pure CSS Confetti Burst */}
+      {celebration && (
+        <div
+          key={confettiSeed}
+          className={`celebration-banner ${celebration.big ? "big" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="confetti-burst" aria-hidden="true">
+            {Array.from({ length: 14 }).map((_, i) => (
+              <i key={i} className={`confetti-piece c-${i % 6}`} style={{ ["--idx" as string]: i }} />
+            ))}
+          </div>
+          <div className="celebration-banner-copy">
+            <span className="celebration-icon" aria-hidden="true">
+              {celebration.big ? <Trophy size={18} /> : <Sparkles size={16} />}
+            </span>
+            <div>
+              <strong>{celebration.title}</strong>
+              <small>{celebration.subtitle}</small>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="celebration-close"
+            onClick={() => setCelebration(null)}
+            aria-label="Dismiss celebration"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
 
-      {/* Illustrated Floating-Island 5-Level Career Journey */}
+      {saveStatus.kind === "saving" && (
+        <div className="job-notice" role="status" aria-live="polite" style={{ marginBottom: 10 }}>
+          <span>
+            <LoaderCircle size={13} className="spin" style={{ verticalAlign: "middle", marginRight: 6 }} />
+            Saving...
+          </span>
+        </div>
+      )}
+
+      {saveStatus.kind === "saved" && (
+        <div
+          className="job-notice"
+          role="status"
+          aria-live="polite"
+          style={{
+            marginBottom: 10,
+            borderColor: saveStatus.durable ? "var(--success-border)" : "var(--warning-border, #f59e0b)",
+            background: saveStatus.durable ? "var(--success-bg)" : "rgba(245, 158, 11, 0.12)",
+            color: saveStatus.durable ? "var(--success-text)" : "#92400e",
+          }}
+        >
+          <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span>{saveStatus.message}</span>
+            {!saveStatus.durable && !cloudUser && (
+              <button
+                type="button"
+                className="show-more-btn"
+                style={{ minHeight: 26, padding: "0 10px", fontSize: 12 }}
+                onClick={() => void signInWithGoogle()}
+              >
+                Enable Cloud Save
+              </button>
+            )}
+          </span>
+          <button type="button" onClick={() => setSaveStatus({ kind: "idle" })} aria-label="Dismiss save status">
+            ×
+          </button>
+        </div>
+      )}
+
+      {saveStatus.kind === "error" && (
+        <div
+          className="form-error"
+          role="alert"
+          style={{
+            marginBottom: 10,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>
+            {saveStatus.message} {errorMsg && errorMsg !== saveStatus.message ? `(${errorMsg})` : ""}
+          </span>
+          <button
+            type="button"
+            className="show-more-btn"
+            style={{ minHeight: 28, padding: "0 10px", fontSize: 12 }}
+            onClick={() =>
+              void completeTask(
+                saveStatus.retry.taskKey,
+                saveStatus.retry.levelNumber,
+                saveStatus.retry.taskTitle,
+                saveStatus.retry.taskXp,
+              )
+            }
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Illustrated Floating-Island 5-Level Career Journey Map */}
       <div className="island-stage-wrap">
         <div
           className={`island-journey-grid ${vertical ? "vertical" : ""}`}
@@ -423,70 +749,94 @@ export function LevelProgressionMap({
           {!vertical && (
             <svg
               className="island-connector-svg"
-              viewBox="0 0 800 72"
+              viewBox="0 0 800 84"
               preserveAspectRatio="none"
               aria-hidden="true"
             >
+              <defs>
+                <linearGradient id="roadmapArc1" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#10b981" />
+                  <stop offset="100%" stopColor="#4f7cff" />
+                </linearGradient>
+                <linearGradient id="roadmapArc2" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#4f7cff" />
+                  <stop offset="100%" stopColor="#8b5cf6" />
+                </linearGradient>
+                <linearGradient id="roadmapArc3" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#8b5cf6" />
+                  <stop offset="100%" stopColor="#ec4899" />
+                </linearGradient>
+                <linearGradient id="roadmapArc4" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#ec4899" />
+                  <stop offset="100%" stopColor="#fb923c" />
+                </linearGradient>
+              </defs>
               <path
-                d="M40 44 Q140 8 220 44"
+                d="M44 50 C105 12, 165 12, 224 50"
                 fill="none"
-                stroke="#10b981"
-                strokeWidth="2.5"
-                strokeDasharray="6 6"
+                stroke="url(#roadmapArc1)"
+                strokeWidth="3"
+                strokeDasharray="6 7"
+                strokeLinecap="round"
+                opacity="0.82"
+              />
+              <path
+                d="M224 50 C285 80, 342 80, 400 46"
+                fill="none"
+                stroke="url(#roadmapArc2)"
+                strokeWidth="3"
+                strokeDasharray="6 7"
                 strokeLinecap="round"
                 opacity="0.72"
               />
               <path
-                d="M220 44 Q310 68 400 42"
+                d="M400 46 C460 12, 520 12, 578 46"
                 fill="none"
-                stroke="#4f7cff"
-                strokeWidth="2.5"
-                strokeDasharray="6 6"
+                stroke="url(#roadmapArc3)"
+                strokeWidth="3"
+                strokeDasharray="6 7"
                 strokeLinecap="round"
-                opacity="0.58"
+                opacity="0.64"
               />
               <path
-                d="M400 42 Q495 10 580 42"
+                d="M578 46 C638 80, 698 80, 756 44"
                 fill="none"
-                stroke="#8b5cf6"
-                strokeWidth="2.5"
-                strokeDasharray="6 6"
+                stroke="url(#roadmapArc4)"
+                strokeWidth="3"
+                strokeDasharray="6 7"
                 strokeLinecap="round"
-                opacity="0.52"
-              />
-              <path
-                d="M580 42 Q675 6 760 40"
-                fill="none"
-                stroke="#a855f7"
-                strokeWidth="2.5"
-                strokeDasharray="6 6"
-                strokeLinecap="round"
-                opacity="0.55"
+                opacity="0.64"
               />
             </svg>
           )}
 
           {levels.map((node) => {
-            const isCompleted = node.status === "completed" || Boolean(claimedIds[node.level]);
-            const isActive = !isCompleted && node.status === "active";
+            const detail = resolvedLevels.find((l) => l.level === node.level);
+            const status = detail?.status || node.status;
+            const isCompleted = status === "completed";
+            const isActive = status === "active";
             const stateClass = isCompleted ? "completed" : isActive ? "active" : "locked";
             const isSelected = selectedLevel === node.level;
-            const art = ISLAND_ART[node.level] || ISLAND_ART[1];
+            const meta = ISLAND_META[node.level] || ISLAND_META[1];
+            const pct = detail?.progressPct ?? (isCompleted ? 100 : 0);
 
             return (
               <button
                 key={node.level}
                 type="button"
                 role="listitem"
-                onClick={() => setSelectedLevel(node.level)}
+                onClick={() => {
+                  setSelectedLevel(node.level);
+                  setPlayingVideoLevel(null);
+                }}
                 className={`island-node-btn ${stateClass} ${isSelected ? "selected" : ""}`}
-                aria-label={`Level ${node.level}: ${art.label} (${stateClass})`}
+                aria-label={`Level ${node.level}: ${meta.label} (${stateClass}, ${pct}% complete)`}
                 aria-pressed={isSelected}
               >
-                <div className="island-art-frame">
+                <div className={`island-art-frame ${stateClass}`}>
                   <img
-                    src={art.src}
-                    alt={art.alt}
+                    src={meta.src}
+                    alt={meta.alt}
                     className="island-art-img"
                     referrerPolicy="no-referrer"
                   />
@@ -501,44 +851,310 @@ export function LevelProgressionMap({
                   </span>
                 </div>
                 <span className="island-level-title">Level {node.level}</span>
-                <span className="island-level-sub">{art.label}</span>
-                <span className="island-xp-tag">+{node.xpReward} XP</span>
+                <span className="island-level-sub">{meta.label}</span>
+                <div className="island-mini-progress" aria-hidden="true">
+                  <i style={{ width: `${pct}%` }} />
+                </div>
+                <span className="island-xp-tag">
+                  {isCompleted ? "Cleared ✓" : `${pct}% · +${node.xpReward} XP`}
+                </span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Selected Floating Island Inspector */}
-      {activeNode && (
+      {/* Rich Interactive Level Details Panel */}
+      {activeDetail ? (
+        <div
+          className={`level-detail-panel ${activeDetail.status}`}
+          role="region"
+          aria-label={`Level ${activeDetail.level} details: ${activeDetail.title}`}
+        >
+          <div className="level-detail-head">
+            <div className="level-detail-title-group">
+              <div className="level-detail-eyebrow-row">
+                <span className={`level-status-pill ${activeDetail.status}`}>
+                  {activeDetail.status === "completed" ? (
+                    <>
+                      <Check size={12} strokeWidth={3} /> Completed
+                    </>
+                  ) : activeDetail.status === "active" ? (
+                    <>
+                      <Sparkles size={12} /> Active Mission
+                    </>
+                  ) : (
+                    <>
+                      <Lock size={11} /> Locked · Preview
+                    </>
+                  )}
+                </span>
+                <span className="level-meta-chip xp-tabular">
+                  <Trophy size={12} /> +{activeDetail.xpReward} XP
+                </span>
+                <span className="level-meta-chip">
+                  <Clock3 size={12} /> {activeDetail.estimatedTime}
+                </span>
+                <span className="level-meta-chip">
+                  <Award size={12} /> Reward: {activeDetail.rewardBadge}
+                </span>
+              </div>
+              <h3>
+                {activeDetail.emoji} Level {activeDetail.level}: {activeDetail.title}
+              </h3>
+              <p>{activeDetail.subtitle}</p>
+            </div>
+
+            <div className="level-progress-box">
+              <div className="level-progress-labels xp-tabular">
+                <span>Level Progress</span>
+                <b>{activeDetail.progressPct}%</b>
+              </div>
+              <div
+                className="level-progress-track"
+                role="progressbar"
+                aria-valuenow={activeDetail.progressPct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <i style={{ width: `${activeDetail.progressPct}%` }} />
+              </div>
+              <small className="xp-tabular">
+                {activeDetail.completedCount} of {activeDetail.tasks.length} tasks saved · {activeDetail.earnedXp} XP earned
+              </small>
+            </div>
+          </div>
+
+          {/* Required Skills */}
+          <div className="level-skills-row" aria-label="Skills required">
+            <span className="level-section-label">Skills required</span>
+            <div className="level-skills-chips">
+              {activeDetail.requiredSkills.map((sk) => (
+                <span key={sk} className="level-skill-chip">
+                  {sk}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Two-Column Body: Checklist vs Course Video + Resources + Project */}
+          <div className="level-detail-grid">
+            {/* Left Column: Persistent Interactive Checklist */}
+            <div className="level-checklist-card">
+              <div className="level-card-head">
+                <strong>Learning Tasks Checklist</strong>
+                <span className="xp-tabular">
+                  {activeDetail.completedCount}/{activeDetail.tasks.length} done
+                </span>
+              </div>
+
+              <ul className="level-task-list">
+                {activeDetail.tasks.map((task) => {
+                  const done = localCompletedKeys.has(task.key);
+                  const isSaving = savingTaskKey === task.key;
+                  return (
+                    <li key={task.key} className={`level-task-item ${done ? "done" : ""}`}>
+                      <button
+                        type="button"
+                        className={`level-task-check ${done ? "done" : ""}`}
+                        onClick={() => void completeTask(task.key, activeDetail.level, task.title, task.xp)}
+                        disabled={done || isSaving}
+                        aria-label={done ? `${task.title} completed` : `Mark "${task.title}" complete for +${task.xp} XP`}
+                        aria-pressed={done}
+                      >
+                        {isSaving ? (
+                          <LoaderCircle size={13} className="spin" />
+                        ) : done ? (
+                          <Check size={13} strokeWidth={3} />
+                        ) : null}
+                      </button>
+
+                      <div className="level-task-copy">
+                        <div className="level-task-top">
+                          <b>{task.title}</b>
+                          <span className="level-task-xp xp-tabular">
+                            {done ? "Saved ✓" : `+${task.xp} XP`}
+                          </span>
+                        </div>
+                        <p>{task.description}</p>
+                        <div className="level-task-foot">
+                          <span>
+                            <Clock3 size={11} /> {task.estimatedMinutes} min
+                          </span>
+                          {!done && (
+                            <button
+                              type="button"
+                              className="level-task-inline-btn"
+                              disabled={isSaving}
+                              onClick={() => void completeTask(task.key, activeDetail.level, task.title, task.xp)}
+                            >
+                              {isSaving ? "Saving…" : "Mark Complete"}
+                            </button>
+                          )}
+                          <Link href={task.href} className="level-task-open">
+                            Open <ArrowRight size={11} />
+                          </Link>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            {/* Right Column: Course Video, Resources & Practice Project */}
+            <div className="level-resources-col">
+              <div className="level-video-card">
+                <div className="level-card-head">
+                  <strong>Course Video</strong>
+                  <span>{activeDetail.course.difficulty}</span>
+                </div>
+                <CourseThumbnailVideo
+                  title={activeDetail.course.title}
+                  videoTitle={activeDetail.course.videoTitle}
+                  videoUrl={activeDetail.course.videoUrl}
+                  duration={activeDetail.course.duration}
+                  difficulty={activeDetail.course.difficulty}
+                  provider={activeDetail.course.provider}
+                  path={activeDetail.course.path}
+                  thumbnailKey={activeDetail.course.thumbnailKey}
+                  playing={playingVideoLevel === activeDetail.level}
+                  onTogglePlay={(next) => setPlayingVideoLevel(next ? activeDetail.level : null)}
+                  compact
+                />
+                <div className="level-video-meta">
+                  <b>{activeDetail.course.title}</b>
+                  <small>
+                    {activeDetail.course.provider} · {activeDetail.course.duration}
+                  </small>
+                </div>
+              </div>
+
+              <div className="level-sub-card">
+                <div className="level-card-head">
+                  <strong>
+                    <BookOpen size={14} color="var(--blue)" /> Learning Resources
+                  </strong>
+                </div>
+                <div className="level-res-list">
+                  {activeDetail.resources.map((res) => {
+                    const isExternal = /^https?:\/\//i.test(res.url);
+                    return isExternal ? (
+                      <a
+                        key={res.label}
+                        href={res.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="level-res-link"
+                      >
+                        <div>
+                          <b>{res.label}</b>
+                          <small>
+                            {res.provider} · {res.type}
+                          </small>
+                        </div>
+                        <ExternalLink size={13} />
+                      </a>
+                    ) : (
+                      <Link key={res.label} href={res.url} className="level-res-link">
+                        <div>
+                          <b>{res.label}</b>
+                          <small>
+                            {res.provider} · {res.type}
+                          </small>
+                        </div>
+                        <ArrowRight size={13} />
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="level-sub-card project">
+                <div className="level-card-head">
+                  <strong>
+                    <FolderGit2 size={14} color="var(--violet)" /> Practice Project
+                  </strong>
+                </div>
+                <b className="level-project-title">{activeDetail.practiceProject.title}</b>
+                <p className="level-project-desc">{activeDetail.practiceProject.deliverable}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Exact 4 Primary Action Buttons */}
+          <div className="level-action-bar">
+            <a
+              href={activeDetail.course.url}
+              target="_blank"
+              rel="noreferrer"
+              className="button button-primary"
+            >
+              <BookOpen size={15} /> Start Learning
+            </a>
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() =>
+                setPlayingVideoLevel((curr) => (curr === activeDetail.level ? null : activeDetail.level))
+              }
+            >
+              <Play size={14} fill="currentColor" />{" "}
+              {playingVideoLevel === activeDetail.level ? "Hide Video" : "Watch Video"}
+            </button>
+            <Link href={activeDetail.practiceProject.href} className="button button-secondary">
+              <FolderGit2 size={14} /> Open Project
+            </Link>
+            <button
+              type="button"
+              className={`button ${activeDetail.nextTask ? "button-emerald" : "button-secondary"}`}
+              disabled={!activeDetail.nextTask || savingTaskKey !== null}
+              onClick={() => {
+                if (activeDetail.nextTask) {
+                  void completeTask(
+                    activeDetail.nextTask.key,
+                    activeDetail.level,
+                    activeDetail.nextTask.title,
+                    activeDetail.nextTask.xp,
+                  );
+                }
+              }}
+            >
+              {savingTaskKey ? (
+                <>
+                  <LoaderCircle size={14} className="spin" /> Saving…
+                </>
+              ) : activeDetail.nextTask ? (
+                <>
+                  <CheckCircle2 size={15} /> Mark Complete (+{activeDetail.nextTask.xp} XP)
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={15} /> Level Complete ✓
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      ) : fallbackNode ? (
         <div className="island-inspector">
           <div className="island-inspector-copy">
             <h3>
-              {activeNode.emoji} Level {activeNode.level}: {activeNode.title}
+              {fallbackNode.emoji} Level {fallbackNode.level}: {fallbackNode.title}
             </h3>
             <p>
-              {activeNode.landmark} · {activeNode.subtitle} · Reward: <strong>{activeNode.rewardBadge}</strong>
+              {fallbackNode.landmark} · {fallbackNode.subtitle} · Reward: <strong>{fallbackNode.rewardBadge}</strong>
             </p>
           </div>
-          <div className="island-inspector-actions">
-            <button
-              type="button"
-              className="show-more-btn"
-              onClick={() => toggleLevelNode(activeNode)}
-              aria-pressed={activeDone}
-            >
-              <Check size={13} /> {activeDone ? "Completed" : `Claim +${activeNode.xpReward} XP`}
-            </button>
-            <Link
-              href={activeNode.href}
-              className="button button-primary"
-              style={{ minHeight: 36, padding: "0 14px", fontSize: 12.5 }}
-            >
-              {activeDone ? "Review Level" : "Start Mission"} <ArrowRight size={13} />
-            </Link>
-          </div>
+          <Link
+            href={fallbackNode.href}
+            className="button button-primary"
+            style={{ minHeight: 36, padding: "0 14px", fontSize: 12.5 }}
+          >
+            Start Learning <ArrowRight size={13} />
+          </Link>
         </div>
-      )}
+      ) : null}
 
       {/* Quests & Rewards System */}
       {!compact && (quests.length > 0 || rewards.length > 0 || weeklyChallenge) && (
@@ -547,18 +1163,20 @@ export function LevelProgressionMap({
             <div className="quest-board">
               <div className="quest-board-head">
                 <strong>⚡ Active Quests</strong>
-                <span>Complete quests to earn XP &amp; badges</span>
+                <span>Synced with your real career actions</span>
               </div>
               <div className="quest-list">
                 {quests.map((q) => {
-                  const done = q.completed || Boolean(claimedQuests[q.id]);
+                  const questKey = `custom-roadmap:${q.id}`;
+                  const done = q.completed || localCompletedKeys.has(questKey);
                   return (
                     <div className={`quest-row ${done ? "done" : ""}`} key={q.id}>
                       <button
                         type="button"
                         className={`quest-check-btn ${done ? "done" : ""}`}
-                        onClick={() => toggleQuest(q)}
-                        aria-label={`${done ? "Completed" : "Claim"} quest: ${q.title}`}
+                        onClick={() => void completeTask(questKey, 2, q.title, 25)}
+                        disabled={done || savingTaskKey === questKey}
+                        aria-label={`${done ? "Completed" : "Complete"} quest: ${q.title}`}
                         aria-pressed={done}
                       >
                         {done ? <Check size={12} /> : <span>{q.emoji}</span>}
@@ -569,7 +1187,11 @@ export function LevelProgressionMap({
                           +{q.xpReward} XP · Reward: {q.rewardTitle}
                         </small>
                       </div>
-                      <Link href={q.href} className="show-more-btn" style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}>
+                      <Link
+                        href={q.href}
+                        className="show-more-btn"
+                        style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}
+                      >
                         {done ? "Done" : q.ctaLabel} <ArrowRight size={12} />
                       </Link>
                     </div>
@@ -593,7 +1215,11 @@ export function LevelProgressionMap({
                     </small>
                   </div>
                 </div>
-                <Link href={weeklyChallenge.href} className="show-more-btn" style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}>
+                <Link
+                  href={weeklyChallenge.href}
+                  className="show-more-btn"
+                  style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}
+                >
                   {weeklyChallenge.ctaLabel} <ArrowRight size={12} />
                 </Link>
               </div>
@@ -602,9 +1228,12 @@ export function LevelProgressionMap({
             {rewards.length > 0 && (
               <div className="rewards-shelf" aria-label="Career Rewards">
                 {rewards.map((rw) => {
-                  const active = rw.unlocked || displayXp >= rw.xpRequired;
+                  const active = rw.unlocked || liveXp >= rw.xpRequired;
                   return (
-                    <div key={rw.id} className={`reward-tile ${active ? "unlocked achievement-pop" : "locked"}`}>
+                    <div
+                      key={rw.id}
+                      className={`reward-tile ${active ? "unlocked achievement-pop" : "locked"}`}
+                    >
                       <span className="reward-emoji" aria-hidden="true">
                         {rw.emoji}
                       </span>
